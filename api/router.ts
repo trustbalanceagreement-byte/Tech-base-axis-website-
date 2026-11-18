@@ -1,6 +1,5 @@
-// Unified Vercel Serverless API Router (/api/index.ts)
-// Consolidates all /api/* routes into a single Vercel Serverless Function (1 function total,
-// well below Vercel Hobby's 12-function limit) and shares warm container state across endpoints.
+// Unified Vercel Serverless API Router (/api/router.ts)
+// Handles all /api/* routes within 1 Vercel Serverless Function and supports custom-domain CORS.
 import {
   buildAdminCookieHeader,
   checkRateLimit,
@@ -36,6 +35,12 @@ import {
 } from '../server/razorpayHelper.js';
 import { processVerifyPayment } from '../server/verifyPayment.js';
 import {
+  deleteInquiry,
+  getInquiriesList,
+  saveInquiry,
+  updateInquiry
+} from '../server/inquiryHelper.js';
+import {
   SUPABASE_BUCKET_NAME,
   getPackagesEnvelopeFromSupabase,
   getPackagesFromSupabase,
@@ -56,6 +61,28 @@ import {
   savePackagesList,
   saveProjectsList
 } from '../server/activityHelper.js';
+
+function applyCorsHeaders(req: any, res: any): void {
+  const origin = String(req?.headers?.origin || '').trim();
+  const isAllowedOrigin =
+    !origin ||
+    origin === 'https://www.tbaonline.online' ||
+    origin === 'https://tbaonline.online' ||
+    origin.endsWith('.run.app') ||
+    origin.endsWith('.vercel.app') ||
+    origin.startsWith('http://localhost:') ||
+    origin.startsWith('http://127.0.0.1:');
+
+  if (origin && isAllowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CSRF-Token');
+}
 
 function parseBody(req: any): any {
   const b = req?.body;
@@ -100,25 +127,30 @@ const INQUIRY_FOLDER = 'inquiries';
 const safeId = (id: unknown) => String(id || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
 const inquiryPathFor = (id: string) => `${INQUIRY_FOLDER}/${id}.json`;
 
-async function readInquiryOne(id: string): Promise<any | null> {
-  const { data, error } = await supabaseServerClient.storage.from(SUPABASE_BUCKET_NAME).download(inquiryPathFor(id));
-  if (error || !data) return null;
+async function readInquiryOneFromSupabase(id: string): Promise<any | null> {
   try {
+    const { data, error } = await supabaseServerClient.storage.from(SUPABASE_BUCKET_NAME).download(inquiryPathFor(id));
+    if (error || !data) return null;
     return JSON.parse(await data.text());
   } catch {
     return null;
   }
 }
 
-async function writeInquiryOne(id: string, value: any): Promise<void> {
-  const body = new Blob([JSON.stringify(value)], { type: 'application/json' });
-  const { error } = await supabaseServerClient.storage
-    .from(SUPABASE_BUCKET_NAME)
-    .upload(inquiryPathFor(id), body, { contentType: 'application/json', cacheControl: '0', upsert: true });
-  if (error) throw new Error(error.message);
+async function writeInquiryOneToSupabase(id: string, value: any): Promise<boolean> {
+  try {
+    const body = new Blob([JSON.stringify(value)], { type: 'application/json' });
+    const { error } = await supabaseServerClient.storage
+      .from(SUPABASE_BUCKET_NAME)
+      .upload(inquiryPathFor(id), body, { contentType: 'application/json', cacheControl: '0', upsert: true });
+    return !error;
+  } catch {
+    return false;
+  }
 }
 
 export default async function handler(req: any, res: any) {
+  applyCorsHeaders(req, res);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json');
 
@@ -207,14 +239,18 @@ export default async function handler(req: any, res: any) {
       return res.status(result.status).json(result.body);
     }
 
-    // 4. Inquiries (Supabase cloud persistent store)
+    // 4. Inquiries (Resilient persistence across inquiryHelper + Supabase Storage)
     if (subpath === '/inquiries') {
       if (req.method === 'POST') {
         const inq = parseBody(req);
         const id = safeId(inq?.id);
-        if (!id || typeof inq?.clientName !== 'string') return res.status(400).json({ error: 'Invalid inquiry' });
-        await writeInquiryOne(id, { ...inq, id: inq.id, cloudSavedAt: new Date().toISOString() });
-        return res.status(200).json({ success: true, id });
+        if (!id || typeof inq?.clientName !== 'string') {
+          return res.status(400).json({ error: 'Invalid inquiry' });
+        }
+        const record = { ...inq, id: inq.id, cloudSavedAt: new Date().toISOString() };
+        const serverSaved = saveInquiry(record);
+        const cloudSaved = await writeInquiryOneToSupabase(id, record);
+        return res.status(200).json({ success: Boolean(serverSaved?.success || cloudSaved), id, cloudSaved });
       }
 
       if (req.method === 'PUT') {
@@ -223,17 +259,24 @@ export default async function handler(req: any, res: any) {
         const body = parseBody(req);
         const id = safeId(body.id);
         if (!id) return res.status(400).json({ error: 'Missing id' });
-        const existing = (await readInquiryOne(id)) || { id: body.id };
-        await writeInquiryOne(id, { ...existing, ...(body.patch || {}), id: body.id });
+        updateInquiry(body.id, body.patch || {});
+        try {
+          const existing = (await readInquiryOneFromSupabase(id)) || { id: body.id };
+          await writeInquiryOneToSupabase(id, { ...existing, ...(body.patch || {}), id: body.id });
+        } catch (_) {}
         return res.status(200).json({ success: true });
       }
 
       if (req.method === 'DELETE') {
         const auth = verifyAdminRequest(req, { requireCsrf: false });
         if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
-        const id = safeId(getQueryParam(req, 'id'));
+        const rawId = getQueryParam(req, 'id');
+        const id = safeId(rawId);
         if (!id) return res.status(400).json({ error: 'Missing id' });
-        await supabaseServerClient.storage.from(SUPABASE_BUCKET_NAME).remove([inquiryPathFor(id)]);
+        deleteInquiry(rawId || id);
+        try {
+          await supabaseServerClient.storage.from(SUPABASE_BUCKET_NAME).remove([inquiryPathFor(id)]);
+        } catch (_) {}
         return res.status(200).json({ success: true });
       }
 
@@ -243,13 +286,28 @@ export default async function handler(req: any, res: any) {
           const auth = verifyAdminRequest(req, { requireCsrf: false });
           if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error, inquiries: [] });
         }
-        const { data: files, error } = await supabaseServerClient.storage
-          .from(SUPABASE_BUCKET_NAME)
-          .list(INQUIRY_FOLDER, { limit: 300, sortBy: { column: 'created_at', order: 'desc' } });
-        if (error) return res.status(500).json({ error: error.message });
-        const names = (files || []).filter((f: any) => f.name.endsWith('.json')).slice(0, 300);
-        const items = await Promise.all(names.map((f: any) => readInquiryOne(f.name.replace(/\.json$/, ''))));
-        const all = items.filter(Boolean);
+
+        const merged = new Map<string, any>();
+        for (const localItem of getInquiriesList()) {
+          if (localItem?.id) merged.set(String(localItem.id), localItem);
+        }
+
+        try {
+          const { data: files, error } = await supabaseServerClient.storage
+            .from(SUPABASE_BUCKET_NAME)
+            .list(INQUIRY_FOLDER, { limit: 300, sortBy: { column: 'created_at', order: 'desc' } });
+          if (!error && Array.isArray(files)) {
+            const names = files.filter((f: any) => f.name.endsWith('.json')).slice(0, 300);
+            const items = await Promise.all(names.map((f: any) => readInquiryOneFromSupabase(f.name.replace(/\.json$/, ''))));
+            for (const item of items) {
+              if (item?.id) merged.set(String(item.id), { ...merged.get(String(item.id)), ...item });
+            }
+          }
+        } catch (_) {}
+
+        const all = Array.from(merged.values()).sort((a, b) =>
+          String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
+        );
 
         if (planEmail) {
           const mine = all

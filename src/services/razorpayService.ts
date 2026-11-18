@@ -89,9 +89,9 @@ export const DEFAULT_RAZORPAY_KEY_ID =
 
 // Known backend hosts to try if custom domain does not proxy /api/* routes
 const BACKEND_BASE_URLS = [
-  '', // Local relative /api (works on Cloud Run & local dev)
-  'https://ais-dev-ncpquh43j4zj5lbv33zhd2-106143407613.asia-southeast1.run.app',
-  'https://ais-pre-ncpquh43j4zj5lbv33zhd2-106143407613.asia-southeast1.run.app'
+  '', // Local relative /api (works on Vercel, Cloud Run & local dev)
+  'https://ais-pre-msgxrh5i2ex3ckban2mi3o-596832212.asia-southeast1.run.app',
+  'https://ais-dev-msgxrh5i2ex3ckban2mi3o-596832212.asia-southeast1.run.app'
 ];
 
 /**

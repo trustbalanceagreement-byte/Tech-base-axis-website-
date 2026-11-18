@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ClientInquiry, ServicePackage, NavSection } from '../types';
 import { FOUNDER_INFO, SERVICE_PACKAGES } from '../data/mockData';
+import { dispatchNotifyAdmin } from '../utils/notifyAdminClient';
 import { 
   Send, 
   Mail, 
@@ -185,17 +186,9 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
         };
       }
 
-      fetch('/api/notify-admin', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      })
-        .then((response) => response.json())
-        .catch((error) => {
-          console.warn('[Admin Notify] Notification dispatch notice:', error);
-        });
+      dispatchNotifyAdmin(payload).catch((error) => {
+        console.warn('[Admin Notify] Notification dispatch notice:', error);
+      });
     } catch (e) {
       // Non-blocking
     }

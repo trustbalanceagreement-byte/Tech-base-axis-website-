@@ -3,6 +3,7 @@ import { NavSection, ClientInquiry } from '../types';
 import { UpiPaymentModal, PaymentOrderData } from './UpiPaymentModal';
 import { launchRazorpayCheckout } from '../services/razorpayService';
 import { useAddOnPrices } from '../data/addOnData';
+import { dispatchNotifyAdmin } from '../utils/notifyAdminClient';
 import { 
   X, 
   CheckCircle2, 
@@ -262,31 +263,27 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
 
           const savedOk = await Promise.resolve(onConfirmBooking(paidInquiry)).catch(() => false);
           if (savedOk !== false && !paymentData.verifyResponse?.notification) {
-            fetch('/api/notify-admin', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                eventType: 'payment_success',
-                eventId: paymentData.paymentId,
-                idempotencyKey: `payment:${paymentData.paymentId}`,
-                planCategory: plan.category,
-                clientId: paidInquiry.id,
-                clientName: trimmedName,
-                clientEmail: trimmedEmail,
-                email: trimmedEmail,
-                clientPhone: phone.trim() || '',
-                phone: phone.trim() || '',
-                packageName: plan.name,
-                packagePrice: totalPrice,
-                totalPrice: totalPrice,
-                amount: totalPrice,
-                paymentId: paymentData.paymentId,
-                orderId: paymentData.orderId,
-                bookingId: paidInquiry.id,
-                details: paidInquiry.details,
-                notes: notes.trim() || undefined,
-                timestamp: paidInquiry.createdAt
-              })
+            dispatchNotifyAdmin({
+              eventType: 'payment_success',
+              eventId: paymentData.paymentId,
+              idempotencyKey: `payment:${paymentData.paymentId}`,
+              planCategory: plan.category,
+              clientId: paidInquiry.id,
+              clientName: trimmedName,
+              clientEmail: trimmedEmail,
+              email: trimmedEmail,
+              clientPhone: phone.trim() || '',
+              phone: phone.trim() || '',
+              packageName: plan.name,
+              packagePrice: totalPrice,
+              totalPrice: totalPrice,
+              amount: totalPrice,
+              paymentId: paymentData.paymentId,
+              orderId: paymentData.orderId,
+              bookingId: paidInquiry.id,
+              details: paidInquiry.details,
+              notes: notes.trim() || undefined,
+              timestamp: paidInquiry.createdAt
             }).catch(() => {});
           }
           setConfirmedInquiry(paidInquiry);
@@ -405,28 +402,24 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
     } catch (_) {}
 
     if (savedToDb) {
-      fetch('/api/notify-admin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          eventType: bookingEventType,
-          eventId: orderData.bookingId,
-          idempotencyKey: `${bookingEventType}:${orderData.bookingId}`,
-          planCategory: plan.category,
-          clientId: orderData.bookingId,
-          clientName: trimmedName,
-          clientEmail: trimmedEmail,
-          email: trimmedEmail,
-          clientPhone: phone.trim() || '',
-          phone: phone.trim() || '',
-          packageName: plan.name,
-          packagePrice: totalPrice,
-          totalPrice: totalPrice,
-          bookingId: orderData.bookingId,
-          details: orderData.details,
-          notes: notes.trim() || undefined,
-          timestamp: newBookingInquiry.createdAt
-        })
+      dispatchNotifyAdmin({
+        eventType: bookingEventType,
+        eventId: orderData.bookingId,
+        idempotencyKey: `${bookingEventType}:${orderData.bookingId}`,
+        planCategory: plan.category,
+        clientId: orderData.bookingId,
+        clientName: trimmedName,
+        clientEmail: trimmedEmail,
+        email: trimmedEmail,
+        clientPhone: phone.trim() || '',
+        phone: phone.trim() || '',
+        packageName: plan.name,
+        packagePrice: totalPrice,
+        totalPrice: totalPrice,
+        bookingId: orderData.bookingId,
+        details: orderData.details,
+        notes: notes.trim() || undefined,
+        timestamp: newBookingInquiry.createdAt
       }).catch((err) => console.warn('[Admin Notify] Package booking alert notice:', err));
     }
 

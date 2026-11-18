@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
 import { motion, AnimatePresence } from 'motion/react';
+import { dispatchNotifyAdmin, verifyPaymentWithFallback } from '../utils/notifyAdminClient';
 import { 
   X, 
   ShieldCheck, 
@@ -198,28 +199,24 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
     const bookingEventType = order.planCategory === 'maintenance' ? 'maintenance_booking' : 'package_booking';
 
     // Notify admin (idempotent on bookingId so no duplicates are dispatched)
-    fetch('/api/notify-admin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        eventType: bookingEventType,
-        eventId: order.bookingId,
-        idempotencyKey: `${bookingEventType}:${order.bookingId}`,
-        planCategory: order.planCategory,
-        clientId: order.bookingId,
-        clientName: order.clientName,
-        clientEmail: order.email,
-        email: order.email,
-        clientPhone: order.phone || '',
-        phone: order.phone || '',
-        packageName: order.packageName,
-        packagePrice: order.totalPrice,
-        totalPrice: order.totalPrice,
-        bookingId: order.bookingId,
-        details: `[UPI PAYMENT INITIATED: ${selectedApp.toUpperCase()}] Client clicked Pay Now for ${order.packageName}. Locked Amount: ${formattedAmount}. ${order.details || ''}`,
-        notes: `Selected UPI app: ${selectedApp.toUpperCase()}`,
-        timestamp: new Date().toISOString()
-      })
+    dispatchNotifyAdmin({
+      eventType: bookingEventType,
+      eventId: order.bookingId,
+      idempotencyKey: `${bookingEventType}:${order.bookingId}`,
+      planCategory: order.planCategory,
+      clientId: order.bookingId,
+      clientName: order.clientName,
+      clientEmail: order.email,
+      email: order.email,
+      clientPhone: order.phone || '',
+      phone: order.phone || '',
+      packageName: order.packageName,
+      packagePrice: order.totalPrice,
+      totalPrice: order.totalPrice,
+      bookingId: order.bookingId,
+      details: `[UPI PAYMENT INITIATED: ${selectedApp.toUpperCase()}] Client clicked Pay Now for ${order.packageName}. Locked Amount: ${formattedAmount}. ${order.details || ''}`,
+      notes: `Selected UPI app: ${selectedApp.toUpperCase()}`,
+      timestamp: new Date().toISOString()
     }).catch((err) => console.warn('[Admin Notify] UPI intent notice:', err));
 
     // Attempt to open the specific application scheme
@@ -253,25 +250,25 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
 
     try {
       // Real backend server verification endpoint
-      const response = await fetch('/api/verify-payment', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          paymentId,
-          orderId: order.bookingId,
-          amount: order.totalPrice,
-          clientName: order.clientName,
-          email: order.email,
-          phone: order.phone || '',
-          packageName: order.packageName,
-          planCategory: order.planCategory,
-          idempotencyKey: `payment:${paymentId}`,
-          projectId: `Package: ${order.packageName}`,
-          utrNumber: cleanUtr,
-          selectedApp,
-          status: 'success'
-        })
+      const response = await verifyPaymentWithFallback({
+        paymentId,
+        orderId: order.bookingId,
+        amount: order.totalPrice,
+        clientName: order.clientName,
+        email: order.email,
+        phone: order.phone || '',
+        packageName: order.packageName,
+        planCategory: order.planCategory,
+        idempotencyKey: `payment:${paymentId}`,
+        projectId: `Package: ${order.packageName}`,
+        utrNumber: cleanUtr,
+        selectedApp,
+        status: 'success'
       });
+
+      if (!response) {
+        throw new Error('Could not reach payment verification server.');
+      }
 
       const result = await response.json();
 
@@ -412,28 +409,24 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
     };
 
     // Dispatch notification for pending verification review (idempotent on bookingId)
-    fetch('/api/notify-admin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        eventType: bookingEventType,
-        eventId: order.bookingId,
-        idempotencyKey: `${bookingEventType}:${order.bookingId}`,
-        planCategory: order.planCategory,
-        clientId: order.bookingId,
-        clientName: order.clientName,
-        clientEmail: order.email,
-        email: order.email,
-        clientPhone: order.phone || '',
-        phone: order.phone || '',
-        packageName: order.packageName,
-        packagePrice: order.totalPrice,
-        totalPrice: order.totalPrice,
-        bookingId: order.bookingId,
-        details: pendingInquiry.details,
-        notes: pendingInquiry.notes,
-        timestamp: pendingInquiry.createdAt
-      })
+    dispatchNotifyAdmin({
+      eventType: bookingEventType,
+      eventId: order.bookingId,
+      idempotencyKey: `${bookingEventType}:${order.bookingId}`,
+      planCategory: order.planCategory,
+      clientId: order.bookingId,
+      clientName: order.clientName,
+      clientEmail: order.email,
+      email: order.email,
+      clientPhone: order.phone || '',
+      phone: order.phone || '',
+      packageName: order.packageName,
+      packagePrice: order.totalPrice,
+      totalPrice: order.totalPrice,
+      bookingId: order.bookingId,
+      details: pendingInquiry.details,
+      notes: pendingInquiry.notes,
+      timestamp: pendingInquiry.createdAt
     }).catch((err) => console.warn('[Admin Notify] Pending verification alert notice:', err));
 
     onPaymentSuccess(pendingInquiry);

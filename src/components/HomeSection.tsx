@@ -9,6 +9,7 @@ import { HowWeWorkSection } from './HowWeWorkSection';
 import { StaggerTestimonials, TestimonialItem, INITIAL_TESTIMONIALS } from './ui/stagger-testimonials';
 import { ReviewModal, NewReviewData } from './ReviewModal';
 import { GoogleReviewButton } from './GoogleReview';
+import { dispatchNotifyAdmin } from '../utils/notifyAdminClient';
 import { 
   Terminal, 
   Cpu, 
@@ -95,21 +96,17 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
     // Alert the admin's device + Telegram about the new review (admin only)
     const reviewId = `rev-${newItem.tempId}`;
     try {
-      fetch('/api/notify-admin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          eventType: 'review_submitted',
-          eventId: reviewId,
-          clientName: data.name,
-          clientEmail: user?.email || '',
-          email: user?.email || '',
-          reviewerRole: data.role,
-          rating: data.rating,
-          reviewText: data.testimonial,
-          idempotencyKey: `review:${reviewId}`,
-          timestamp: new Date().toISOString()
-        })
+      dispatchNotifyAdmin({
+        eventType: 'review_submitted',
+        eventId: reviewId,
+        clientName: data.name,
+        clientEmail: user?.email || '',
+        email: user?.email || '',
+        reviewerRole: data.role,
+        rating: data.rating,
+        reviewText: data.testimonial,
+        idempotencyKey: `review:${reviewId}`,
+        timestamp: new Date().toISOString()
       }).catch(() => {});
     } catch (_) {}
   };

@@ -1,17 +1,12 @@
 import "dotenv/config";
 import type webpushTypes from 'web-push';
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import * as webpushNamespace from 'web-push';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getAdminDataFromSupabase, syncAdminDataToSupabase } from './supabaseHelper.js';
 import { isAuthorizedAdminEmail, isSessionRevoked, type AdminSessionPayload } from './adminSecurity.js';
 
-function loadWebPush(): typeof webpushTypes {
-  const rootPkgUrl = pathToFileURL(path.join(process.cwd(), 'package.json')).href;
-  return createRequire(rootPkgUrl)('web-push');
-}
-const webpush = loadWebPush();
+const webpush = ((webpushNamespace as any).default || webpushNamespace) as typeof webpushTypes;
 
 const dataDir = process.env.VERCEL
   ? path.join('/tmp', 'tba_data')

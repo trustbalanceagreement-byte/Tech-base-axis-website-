@@ -62,6 +62,8 @@ async function api(method: string, url: string, body?: any): Promise<any | null>
   }
 }
 
+const FALLBACK_BACKEND_ORIGIN = 'https://ais-pre-msgxrh5i2ex3ckban2mi3o-596832212.asia-southeast1.run.app';
+
 // Every inquiry is guaranteed to be saved to the backend server (/api/inquiries)
 // and synced to Cloud Firestore.
 export async function saveInquiryToCloud(inquiry: ClientInquiry): Promise<boolean> {
@@ -75,10 +77,17 @@ export async function saveInquiryToCloud(inquiry: ClientInquiry): Promise<boolea
     window.dispatchEvent(new CustomEvent('tba_new_inquiry_saved', { detail: cleanedInquiry }));
   }
 
-  // 1. Direct server store (persisted to disk & instant access across all devices)
-  const viaServer = api('POST', '/api/inquiries', cleanedInquiry)
-    .then((j) => Boolean(j?.success))
-    .catch(() => false);
+  // 1. Direct server store (same-origin first, then Cloud Run fallback for custom domain if needed)
+  const viaServer = (async () => {
+    const primary = await api('POST', '/api/inquiries', cleanedInquiry);
+    if (primary?.success) return true;
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    if (origin !== FALLBACK_BACKEND_ORIGIN) {
+      const fallback = await api('POST', `${FALLBACK_BACKEND_ORIGIN}/api/inquiries`, cleanedInquiry);
+      if (fallback?.success) return true;
+    }
+    return false;
+  })().catch(() => false);
 
   // 2. Cloud Firestore attempt
   const viaFirestore = (async () => {

@@ -19,6 +19,7 @@ import {
 import { TechBaseAxisLogo } from './TechBaseAxisLogo';
 import { useAuth, ADMIN_EMAILS, FOUNDER_CREDENTIALS } from '../context/AuthContext';
 import { recordUserActivityEvent } from '../services/userActivityService';
+import { dispatchNotifyAdmin } from '../utils/notifyAdminClient';
 import { 
   auth, 
   signInWithEmailAndPassword, 
@@ -45,19 +46,15 @@ const DEVICE_STORAGE_KEY = 'tba_device_portal_lockout_v2';
 const notifyAdminNewAccount = (name: string, email: string, userId?: string) => {
   try {
     const accountEventId = `signup-${userId || email}`;
-    fetch('/api/notify-admin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        eventType: 'account_created',
-        eventId: accountEventId,
-        clientId: userId || email,
-        clientName: name || email.split('@')[0],
-        clientEmail: email,
-        email,
-        idempotencyKey: `signup:${userId || email}`,
-        timestamp: new Date().toISOString()
-      })
+    dispatchNotifyAdmin({
+      eventType: 'account_created',
+      eventId: accountEventId,
+      clientId: userId || email,
+      clientName: name || email.split('@')[0],
+      clientEmail: email,
+      email,
+      idempotencyKey: `signup:${userId || email}`,
+      timestamp: new Date().toISOString()
     }).catch(() => {});
   } catch (_) {}
 };
