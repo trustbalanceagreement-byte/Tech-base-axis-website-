@@ -1,0 +1,134 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Project",
+      "description": "Portfolio project displayed publicly on the website.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 5000 }
+      },
+      "required": ["id", "title"]
+    },
+    "ServicePackage": {
+      "title": "ServicePackage",
+      "description": "Service and maintenance package pricing item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "price": { "type": "number" }
+      },
+      "required": ["id", "name", "price"]
+    },
+    "ClientInquiry": {
+      "title": "ClientInquiry",
+      "description": "Client appointment, quote, contact enquiry, package booking, or maintenance booking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 200 },
+        "eventType": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "clientName"]
+    },
+    "UserActivityProfile": {
+      "title": "UserActivityProfile",
+      "description": "Real-time user presence and session tracking profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin", "client"] }
+      },
+      "required": ["id", "email"]
+    },
+    "ActivityEvent": {
+      "title": "ActivityEvent",
+      "description": "User authentication activity event (signup, login, logout).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "type": { "type": "string", "enum": ["signup", "login", "logout", "heartbeat"] },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "userId", "type", "timestamp"]
+    },
+    "AdminNotificationDevice": {
+      "title": "AdminNotificationDevice",
+      "description": "Authorized Admin FCM device registration bound to a verified Admin UID.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminUid": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "adminEmail": { "type": "string", "minLength": 5, "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "token": { "type": "string", "minLength": 20, "maxLength": 512 },
+        "deviceLabel": { "type": "string", "maxLength": 200 },
+        "active": { "type": "boolean" },
+        "authorizedAt": { "type": "string", "maxLength": 64 },
+        "lastRefreshedAt": { "type": "string", "maxLength": 64 },
+        "revokedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["deviceId", "adminUid", "adminEmail", "role", "token", "active", "authorizedAt", "lastRefreshedAt"]
+    },
+    "AdminNotificationLog": {
+      "title": "AdminNotificationLog",
+      "description": "Server-generated audit log of Admin FCM push deliveries and failures.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 1000 },
+        "targetDeviceId": { "type": "string", "maxLength": 128 },
+        "targetAdminUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["sent", "failed", "skipped"] },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "eventType", "status", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Public portfolio projects."
+    },
+    "/packages/{packageId}": {
+      "schema": { "$ref": "#/entities/ServicePackage" },
+      "description": "Legacy service packages collection."
+    },
+    "/packages_v2/{docId}": {
+      "schema": { "$ref": "#/entities/ServicePackage" },
+      "description": "Current live service packages document."
+    },
+    "/user_activity/{userId}": {
+      "schema": { "$ref": "#/entities/UserActivityProfile" },
+      "description": "User presence tracking."
+    },
+    "/activity_events/{eventId}": {
+      "schema": { "$ref": "#/entities/ActivityEvent" },
+      "description": "User signup/login/logout events."
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/ClientInquiry" },
+      "description": "Client inquiries, appointments, quotes, package and maintenance bookings."
+    },
+    "/admin_devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/AdminNotificationDevice" },
+      "description": "Private Admin-only FCM device registrations bound to Admin UID."
+    },
+    "/admin_notification_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminNotificationLog" },
+      "description": "Private server-written FCM notification delivery audit logs."
+    },
+    "/notification_idempotency/{keyId}": {
+      "schema": { "$ref": "#/entities/AdminNotificationLog" },
+      "description": "Server-only idempotency lock documents preventing duplicate notifications."
+    }
+  }
+}

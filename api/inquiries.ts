@@ -1,11 +1,6 @@
 // Vercel serverless function: /api/inquiries
-// Shared inquiry store (Supabase Storage, written with the server-side key) so appointments,
-// quotes, enquiries and bookings reach the admin panel on any device even if Firestore rules block them.
-//   POST   { ...inquiry }          create / overwrite one inquiry
-//   PUT    { id, patch }           merge changes (status, notes)
-//   DELETE ?id=...                 remove one
-//   GET                            list newest first
 import { supabaseServerClient, SUPABASE_BUCKET_NAME } from '../server/supabaseHelper.js';
+import { verifyAdminRequest } from '../server/adminSecurity.js';
 
 const FOLDER = 'inquiries';
 const safeId = (id: unknown) => String(id || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
@@ -50,6 +45,8 @@ export default async function handler(req: any, res: any) {
     }
 
     if (req.method === 'PUT') {
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
       const body = bodyOf(req);
       const id = safeId(body.id);
       if (!id) return res.status(400).json({ error: 'Missing id' });
@@ -59,6 +56,8 @@ export default async function handler(req: any, res: any) {
     }
 
     if (req.method === 'DELETE') {
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
       const id = safeId(req.query?.id || new URL(req.url || '', 'http://x').searchParams.get('id'));
       if (!id) return res.status(400).json({ error: 'Missing id' });
       await supabaseServerClient.storage.from(SUPABASE_BUCKET_NAME).remove([pathFor(id)]);
@@ -66,6 +65,15 @@ export default async function handler(req: any, res: any) {
     }
 
     if (req.method === 'GET') {
+      const planEmail = String(req.query?.plans || new URL(req.url || '', 'http://x').searchParams.get('plans') || '')
+        .trim()
+        .toLowerCase();
+
+      if (!planEmail) {
+        const auth = verifyAdminRequest(req, { requireCsrf: false });
+        if (!auth.ok) return res.status(auth.status).json({ error: auth.error, inquiries: [] });
+      }
+
       const { data: files, error } = await supabaseServerClient.storage
         .from(SUPABASE_BUCKET_NAME)
         .list(FOLDER, { limit: 300, sortBy: { column: 'created_at', order: 'desc' } });
@@ -73,11 +81,8 @@ export default async function handler(req: any, res: any) {
       const names = (files || []).filter((f: any) => f.name.endsWith('.json')).slice(0, 300);
       const items = await Promise.all(names.map((f: any) => readOne(f.name.replace(/\.json$/, ''))));
       const all = items.filter(Boolean);
-      const planEmail = String(req.query?.plans || new URL(req.url || '', 'http://x').searchParams.get('plans') || '')
-        .trim()
-        .toLowerCase();
+
       if (planEmail) {
-        // Public, per-user view: only that user's own plan fields (never other clients' data)
         const mine = all
           .filter((i: any) => i.planCategory && String(i.email || '').trim().toLowerCase() === planEmail)
           .map((i: any) => ({

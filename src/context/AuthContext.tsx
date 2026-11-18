@@ -8,6 +8,12 @@ import {
 
 import { getAutoAvatarUrl } from '../utils/avatar';
 import { identifyOneSignalUser, logoutOneSignalUser, syncAdminDeviceRegistration } from '../utils/onesignal';
+import {
+  establishAdminSession,
+  ensureAdminSessionFromServer,
+  subscribeAdminDevicePush,
+  logoutAdminSession
+} from '../utils/adminPush';
 import { recordUserActivityEvent } from '../services/userActivityService';
 
 export const ADMIN_EMAILS = [
@@ -91,7 +97,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       if (isAdmin) {
-        syncAdminDeviceRegistration();
+        (async () => {
+          try {
+            let serverOk = await ensureAdminSessionFromServer();
+            if (!serverOk && firebaseUser) {
+              const idToken = await firebaseUser.getIdToken().catch(() => '');
+              if (idToken) {
+                const res = await establishAdminSession({
+                  email: activeUser.email || undefined,
+                  firebaseIdToken: idToken
+                });
+                serverOk = res.ok;
+              }
+            }
+            if (serverOk) {
+              syncAdminDeviceRegistration();
+              if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+                await subscribeAdminDevicePush({ requestPermission: false }).catch(() => {});
+              }
+            }
+          } catch (_) {}
+        })();
       }
 
       // Send initial presence login/heartbeat
@@ -136,7 +162,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         window.removeEventListener('beforeunload', handleBeforeUnload);
       };
     }
-  }, [activeUser?.email, isAdmin]);
+  }, [activeUser?.email, isAdmin, firebaseUser]);
 
   const setCustomAdminUser = (userToSet: AuthUser | null) => {
     if (userToSet) {
@@ -149,6 +175,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    if (isAdmin) {
+      await logoutAdminSession().catch(() => {});
+    }
+
     if (activeUser?.email) {
       // Record logout event
       recordUserActivityEvent({

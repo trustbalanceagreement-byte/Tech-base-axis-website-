@@ -27,7 +27,7 @@ import { ContactGlobeBackdrop } from './ContactGlobeBackdrop';
 interface ContactSectionProps {
   packages?: ServicePackage[];
   preselectedPackage?: ServicePackage | null;
-  onInquirySubmitted: (inquiry: ClientInquiry) => void;
+  onInquirySubmitted: (inquiry: ClientInquiry) => Promise<boolean> | boolean | void;
   onNavigate: (section: NavSection) => void;
 }
 
@@ -121,15 +121,29 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
       appointmentTime: requestType === 'appointment' ? formData.appointmentTime : undefined
     };
 
-    onInquirySubmitted(newInquiry);
+    setIsSubmitting(true);
+    let savedToDb = false;
+    try {
+      const saveResult = await Promise.resolve(onInquirySubmitted(newInquiry));
+      savedToDb = saveResult !== false;
+    } catch {
+      savedToDb = false;
+    }
+
     setLastSubmittedId(newInquiry.id);
     setSubmitted(true);
     setIsSubmitting(false);
 
-    // Call backend REST API to push notification directly to Bikram Ghosh's OneSignal device
+    if (!savedToDb) {
+      return;
+    }
+
+    // Call backend REST API to dispatch Telegram & Admin-Only Web Push notification
     try {
       let payload: any = {
         eventType: requestType,
+        eventId: newInquiry.id,
+        idempotencyKey: `${requestType}:${newInquiry.id}`,
         clientId: newInquiry.id,
         clientName: newInquiry.clientName,
         clientEmail: newInquiry.email,
@@ -180,7 +194,7 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
       })
         .then((response) => response.json())
         .catch((error) => {
-          console.warn('[OneSignal] Notification dispatch notice:', error);
+          console.warn('[Admin Notify] Notification dispatch notice:', error);
         });
     } catch (e) {
       // Non-blocking

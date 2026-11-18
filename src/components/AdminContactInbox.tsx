@@ -37,7 +37,14 @@ const STATUS_TONE: Record<string, string> = {
 export function inquiryTypeOf(i: ClientInquiry): Exclude<TypeKey, 'all'> {
   if (i.eventType === 'appointment') return 'appointment';
   if (i.eventType === 'quote_request') return 'quote';
-  if (i.eventType === 'package_booking' || i.eventType === 'payment_success') return 'booking';
+  if (
+    i.eventType === 'package_booking' ||
+    i.eventType === 'maintenance_booking' ||
+    i.eventType === 'maintenance_package_booking' ||
+    i.eventType === 'payment_success'
+  ) {
+    return 'booking';
+  }
   return 'enquiry';
 }
 

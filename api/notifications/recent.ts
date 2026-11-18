@@ -1,3 +1,4 @@
+import { verifyAdminRequest } from '../../server/adminSecurity.js';
 import { getRecentNotifications } from '../../server/onesignalService.js';
 
 export default async function handler(req: any, res: any) {
@@ -6,6 +7,11 @@ export default async function handler(req: any, res: any) {
 
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error, notifications: [] });
   }
 
   try {

@@ -44,11 +44,13 @@ const DEVICE_STORAGE_KEY = 'tba_device_portal_lockout_v2';
 // Tell the admin's device that a new client account was created (never sent to clients)
 const notifyAdminNewAccount = (name: string, email: string, userId?: string) => {
   try {
+    const accountEventId = `signup-${userId || email}`;
     fetch('/api/notify-admin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         eventType: 'account_created',
+        eventId: accountEventId,
         clientId: userId || email,
         clientName: name || email.split('@')[0],
         clientEmail: email,
@@ -391,14 +393,14 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
           ADMIN_EMAILS.some((adm) => adm.toLowerCase() === userCredential.user.email?.toLowerCase())
         );
 
-        recordUserActivityEvent({
+        await recordUserActivityEvent({
           userId: userCredential.user.uid,
           email: userCredential.user.email || emailTrim,
           name: name.trim(),
           photoURL: userCredential.user.photoURL,
           type: 'signup',
           details: `${name.trim()} created a new account on Tech Base Axis`
-        });
+        }).catch(() => {});
         if (!isUserAdmin) {
           notifyAdminNewAccount(name.trim(), userCredential.user.email || emailTrim, userCredential.user.uid);
         }
@@ -446,7 +448,7 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
 
       const isNewUser = Boolean((userCredential as any)?._tokenResponse?.isNewUser);
 
-      recordUserActivityEvent({
+      await recordUserActivityEvent({
         userId: userCredential.user.uid,
         email: userCredential.user.email || '',
         name: userCredential.user.displayName || 'Google User',
@@ -455,7 +457,7 @@ export const UserAuthModal: React.FC<UserAuthModalProps> = ({
         details: isNewUser 
           ? `${userCredential.user.displayName || 'User'} created a new account via Google`
           : `${userCredential.user.displayName || 'Google User'} signed in with Google`
-      });
+      }).catch(() => {});
 
       if (isNewUser && !isUserAdmin) {
         notifyAdminNewAccount(

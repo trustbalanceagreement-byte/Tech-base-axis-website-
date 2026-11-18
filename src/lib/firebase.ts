@@ -30,8 +30,10 @@ import {
   onSnapshot, 
   query, 
   orderBy, 
-  limit 
+  limit,
+  getDocFromServer
 } from 'firebase/firestore';
+import { getMessaging, isSupported, type Messaging } from 'firebase/messaging';
 
 // Suppress Firestore transient connection retry logs in console/error boundaries
 try {
@@ -64,6 +66,29 @@ export const db = (() => {
   }
 })();
 
+export async function getFirebaseMessaging(): Promise<Messaging | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const supported = await isSupported();
+    if (!supported) return null;
+    return getMessaging(app);
+  } catch {
+    return null;
+  }
+}
+
+async function testConnection() {
+  if (typeof window === 'undefined') return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+void testConnection();
+
 export {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -85,5 +110,7 @@ export {
   query,
   orderBy,
   limit,
+  getDocFromServer,
   type User
 };
+

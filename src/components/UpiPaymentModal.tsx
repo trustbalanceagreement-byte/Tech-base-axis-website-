@@ -43,6 +43,7 @@ export interface PaymentOrderData {
   details?: string;
   notes?: string;
   period?: string;
+  planCategory?: 'subscription' | 'maintenance';
 }
 
 interface UpiPaymentModalProps {
@@ -194,13 +195,17 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
   const handlePayNow = () => {
     const deepLink = buildUpiDeepLink(selectedApp);
     const genericLink = buildUpiDeepLink('other');
+    const bookingEventType = order.planCategory === 'maintenance' ? 'maintenance_booking' : 'package_booking';
 
-    // Notify admin that client has launched a UPI payment intent
+    // Notify admin (idempotent on bookingId so no duplicates are dispatched)
     fetch('/api/notify-admin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        eventType: 'package_booking',
+        eventType: bookingEventType,
+        eventId: order.bookingId,
+        idempotencyKey: `${bookingEventType}:${order.bookingId}`,
+        planCategory: order.planCategory,
         clientId: order.bookingId,
         clientName: order.clientName,
         clientEmail: order.email,
@@ -215,7 +220,7 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
         notes: `Selected UPI app: ${selectedApp.toUpperCase()}`,
         timestamp: new Date().toISOString()
       })
-    }).catch((err) => console.warn('[OneSignal] UPI intent notice:', err));
+    }).catch((err) => console.warn('[Admin Notify] UPI intent notice:', err));
 
     // Attempt to open the specific application scheme
     try {
@@ -259,6 +264,8 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
           email: order.email,
           phone: order.phone || '',
           packageName: order.packageName,
+          planCategory: order.planCategory,
+          idempotencyKey: `payment:${paymentId}`,
           projectId: `Package: ${order.packageName}`,
           utrNumber: cleanUtr,
           selectedApp,
@@ -289,6 +296,7 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
           priority: 'High',
           notes: `Verified UPI Payment via ${selectedApp.toUpperCase()}. UTR: ${cleanUtr}. Transaction confirmed.`,
           eventType: 'payment_success',
+          ...(order.planCategory ? { planCategory: order.planCategory } : {}),
           paymentId: paymentId,
           orderId: order.bookingId
         };
@@ -321,6 +329,7 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
       await launchRazorpayCheckout({
         amountInRupees: order.totalPrice,
         packageName: order.packageName,
+        planCategory: order.planCategory,
         clientName: order.clientName,
         email: order.email,
         phone: order.phone,
@@ -349,6 +358,7 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
             priority: 'High',
             notes: order.notes,
             eventType: 'payment_success',
+            ...(order.planCategory ? { planCategory: order.planCategory } : {}),
             paymentId: paymentData.paymentId,
             orderId: paymentData.orderId,
             paymentStatus: 'paid',
@@ -376,6 +386,7 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
   };
 
   const handleManualVerificationPending = () => {
+    const bookingEventType = order.planCategory === 'maintenance' ? 'maintenance_booking' : 'package_booking';
     // Construct pending inquiry record
     const pendingInquiry: ClientInquiry = {
       id: order.bookingId,
@@ -395,16 +406,20 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
       status: 'Reviewing',
       priority: 'High',
       notes: `Payment verification submitted and pending admin review. UTR: ${utrNumber || 'N/A'}.`,
-      eventType: 'package_booking',
+      eventType: bookingEventType,
+      ...(order.planCategory ? { planCategory: order.planCategory } : {}),
       orderId: order.bookingId
     };
 
-    // Dispatch OneSignal notification for pending verification review
+    // Dispatch notification for pending verification review (idempotent on bookingId)
     fetch('/api/notify-admin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        eventType: 'package_booking',
+        eventType: bookingEventType,
+        eventId: order.bookingId,
+        idempotencyKey: `${bookingEventType}:${order.bookingId}`,
+        planCategory: order.planCategory,
         clientId: order.bookingId,
         clientName: order.clientName,
         clientEmail: order.email,
@@ -419,7 +434,7 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
         notes: pendingInquiry.notes,
         timestamp: pendingInquiry.createdAt
       })
-    }).catch((err) => console.warn('[OneSignal] Pending verification alert notice:', err));
+    }).catch((err) => console.warn('[Admin Notify] Pending verification alert notice:', err));
 
     onPaymentSuccess(pendingInquiry);
     onClose();

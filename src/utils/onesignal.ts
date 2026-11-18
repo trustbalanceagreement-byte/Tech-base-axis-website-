@@ -101,6 +101,8 @@ export const requestPushPermission = async (): Promise<boolean> => {
   });
 };
 
+import { registerOneSignalIdWithAdminSession } from './adminPush';
+
 /**
  * Associates user's email or identity with OneSignal for targeted push notifications.
  */
@@ -118,27 +120,17 @@ export const identifyOneSignalUser = (userId: string, tags?: Record<string, stri
         await OneSignal.User.removeTag('is_active_admin');
       }
 
-      // If logging in as admin, immediately capture and register device subscription with server
+      // If logging in as admin, capture subscription ID only with authenticated admin session
       if (tags?.role === 'admin') {
-        const notifyServer = (subId?: string) => {
-          if (subId && subId.length > 10) {
-            fetch('/api/register-admin-device', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ subscriptionId: subId })
-            }).catch(() => {});
-          }
-        };
-
         const currentSubId = OneSignal.User?.PushSubscription?.id;
         if (currentSubId) {
-          notifyServer(currentSubId);
+          registerOneSignalIdWithAdminSession(currentSubId);
         }
 
         if (OneSignal.User?.PushSubscription?.addEventListener) {
           OneSignal.User.PushSubscription.addEventListener('change', (event: any) => {
             const newId = event?.current?.id || OneSignal.User?.PushSubscription?.id;
-            if (newId) notifyServer(newId);
+            if (newId) registerOneSignalIdWithAdminSession(newId);
           });
         }
       }
@@ -149,7 +141,7 @@ export const identifyOneSignalUser = (userId: string, tags?: Record<string, stri
 };
 
 /**
- * Registers the active browser/phone directly as an admin device
+ * Registers the active browser/phone directly as an admin device when authenticated
  */
 export const syncAdminDeviceRegistration = (): void => {
   runWithOneSignal(async (OneSignal) => {
@@ -160,21 +152,13 @@ export const syncAdminDeviceRegistration = (): void => {
       }
       const subId = OneSignal.User?.PushSubscription?.id;
       if (subId && subId.length > 10) {
-        fetch('/api/register-admin-device', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ subscriptionId: subId })
-        }).catch(() => {});
+        registerOneSignalIdWithAdminSession(subId);
       }
       if (OneSignal.User?.PushSubscription?.addEventListener) {
         OneSignal.User.PushSubscription.addEventListener('change', (event: any) => {
           const newId = event?.current?.id || OneSignal.User?.PushSubscription?.id;
           if (newId && newId.length > 10) {
-            fetch('/api/register-admin-device', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ subscriptionId: newId })
-            }).catch(() => {});
+            registerOneSignalIdWithAdminSession(newId);
           }
         });
       }

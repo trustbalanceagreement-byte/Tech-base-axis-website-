@@ -137,15 +137,16 @@ function AppShell() {
   // page load: doing so let any visitor's stale or default list overwrite the
   // packages the admin configured.
 
-  // Fetch latest inquiries from server on initial load
+  // Fetch latest inquiries from server only when authenticated as admin
   useEffect(() => {
+    if (!isAdmin) return;
     fetchServerInquiries().then((list) => {
       if (Array.isArray(list)) {
         const deleted = getDeletedInquiryIds();
         setInquiries(list.filter((i) => i && i.id && !deleted.has(i.id)));
       }
     }).catch(() => {});
-  }, []);
+  }, [isAdmin]);
 
   // Admin: load every client inquiry from the cloud, live, on any device
   const [inquirySyncError, setInquirySyncError] = useState<string | null>(null);
@@ -241,10 +242,10 @@ function AppShell() {
     handleNavigate('contact');
   };
 
-  const handleInquirySubmitted = (newInquiry: ClientInquiry) => {
+  const handleInquirySubmitted = async (newInquiry: ClientInquiry): Promise<boolean> => {
     setInquiries((prev) => [newInquiry, ...prev]);
     // Shared cloud copy so the admin panel receives it on any device
-    saveInquiryToCloud(newInquiry);
+    return await saveInquiryToCloud(newInquiry);
   };
 
   const handleUpdateInquiryStatus = (id: string, status: ClientInquiry['status'], notes?: string) => {

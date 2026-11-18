@@ -1,28 +1,107 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Projects collection: Public can view published projects without authentication.
-    // Admin / authenticated users can create, update, and delete projects.
+    // =====================================================================
+    // Global Safety Net (Default Deny)
+    // =====================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =====================================================================
+    // Security Primitives
+    // =====================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'techbaseaxis@gmail.com',
+          'techbaseaixe@gmail.com',
+          'bgho40185@gmail.com'
+        ];
+    }
+
+    function isValidAdminDevice(data, deviceId) {
+      return data.keys().hasAll([
+          'deviceId', 'adminUid', 'adminEmail', 'role', 'token', 'active', 'authorizedAt', 'lastRefreshedAt'
+        ])
+        && data.keys().hasOnly([
+          'deviceId', 'adminUid', 'adminEmail', 'role', 'token', 'deviceLabel',
+          'active', 'authorizedAt', 'lastRefreshedAt', 'revokedAt', 'revokedReason'
+        ])
+        && data.deviceId is string && data.deviceId == deviceId && isValidId(data.deviceId)
+        && data.adminUid is string && data.adminUid == request.auth.uid && data.adminUid.size() >= 4 && data.adminUid.size() <= 128
+        && data.adminEmail is string && data.adminEmail == request.auth.token.email && data.adminEmail.size() <= 200
+        && data.role == 'admin'
+        && data.token is string && data.token.size() >= 20 && data.token.size() <= 512
+        && data.active is bool
+        && data.authorizedAt is string && data.authorizedAt.size() <= 64
+        && data.lastRefreshedAt is string && data.lastRefreshedAt.size() <= 64
+        && (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 200))
+        && (!('revokedAt' in data) || data.revokedAt == null || (data.revokedAt is string && data.revokedAt.size() <= 64))
+        && (!('revokedReason' in data) || data.revokedReason == null || (data.revokedReason is string && data.revokedReason.size() <= 200));
+    }
+
+    // =====================================================================
+    // Private Admin FCM Device Registry (Strictly Admin-Only, UID-Bound)
+    // Clients and public visitors CANNOT read, list, create, update, or delete.
+    // =====================================================================
+    match /admin_devices/{deviceId} {
+      allow get, list: if isVerifiedAdmin() && resource.data.adminUid == request.auth.uid;
+      allow create: if isVerifiedAdmin() && isValidId(deviceId) && isValidAdminDevice(request.resource.data, deviceId);
+      allow update: if isVerifiedAdmin()
+        && isValidId(deviceId)
+        && resource.data.adminUid == request.auth.uid
+        && isValidAdminDevice(request.resource.data, deviceId)
+        && request.resource.data.adminUid == resource.data.adminUid
+        && request.resource.data.authorizedAt == resource.data.authorizedAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'token', 'deviceLabel', 'active', 'lastRefreshedAt', 'revokedAt', 'revokedReason'
+        ]);
+      allow delete: if isVerifiedAdmin() && isValidId(deviceId) && resource.data.adminUid == request.auth.uid;
+    }
+
+    // =====================================================================
+    // Private Admin Notification Delivery Logs (Backend/Admin SDK Writes Only)
+    // =====================================================================
+    match /admin_notification_logs/{logId} {
+      allow get, list: if isVerifiedAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // =====================================================================
+    // Server-Only Notification Idempotency Locks (Backend/Admin SDK Only)
+    // =====================================================================
+    match /notification_idempotency/{keyId} {
+      allow read, write: if false;
+    }
+
+    // =====================================================================
+    // Existing Application Collections (Preserved Without Breaking Site Features)
+    // =====================================================================
     match /projects/{projectId} {
       allow read: if true;
       allow write: if true;
     }
 
-    // Packages collection: Public can view packages and custom prices without authentication.
-    // Admin / authenticated users can create, update, and delete packages.
     match /packages/{packageId} {
       allow read: if true;
       allow write: if true;
     }
 
-    // Packages v2: a single document (packages_v2/current) holding the live package list.
-    // Separate from the legacy "packages" collection that older site versions keep overwriting.
     match /packages_v2/{docId} {
       allow read: if true;
       allow write: if true;
     }
 
-    // User activity and real-time presence tracking
     match /user_activity/{userId} {
       allow read, write: if true;
     }
@@ -31,16 +110,8 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
-    // Client inquiries (appointments, quotes, enquiries, package bookings).
-    // Open like the other collections because the admin console also signs in with built-in
-    // founder credentials (no Firebase account), so rules cannot tell the admin apart.
     match /inquiries/{inquiryId} {
       allow read, write: if true;
-    }
-
-    // Default deny for all other collections
-    match /{document=**} {
-      allow read, write: if false;
     }
   }
 }

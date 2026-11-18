@@ -78,7 +78,7 @@ export interface ClientInquiry {
   status: 'New' | 'Reviewing' | 'Proposal Sent' | 'In Development' | 'Completed';
   priority: 'Normal' | 'High' | 'Critical';
   notes?: string;
-  eventType?: 'package_booking' | 'appointment' | 'quote_request' | 'contact_enquiry' | 'payment_success' | 'proposal_accepted' | 'revision_request' | 'support_request' | 'inquiry_message';
+  eventType?: 'package_booking' | 'maintenance_booking' | 'maintenance_package_booking' | 'appointment' | 'quote_request' | 'contact_enquiry' | 'payment_success' | 'proposal_accepted' | 'revision_request' | 'support_request' | 'inquiry_message';
   phone?: string;
   websiteType?: string;
   selectedFeatures?: string[];

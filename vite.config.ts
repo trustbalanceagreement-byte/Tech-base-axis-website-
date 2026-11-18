@@ -7,12 +7,35 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 import { 
-  sendAdminOneSignalNotification, 
-  sendOneSignalPushNotification, 
   registerAdminSubscription,
+  unregisterAdminSubscription,
   getRecentNotifications,
   AdminNotificationEvent 
 } from './server/onesignalService';
+import {
+  dispatchAdminNotification,
+  getNotificationDeliveryStatusList,
+  getSafeNotificationHealth
+} from './server/notificationOrchestrator';
+import {
+  buildAdminCookieHeader,
+  checkRateLimit,
+  computeCsrfToken,
+  createAdminSession,
+  getClientIp,
+  recordAuditLog,
+  revokeSessionId,
+  verifyAdminCredentials,
+  verifyAdminRequest,
+  verifyFirebaseAdminIdToken
+} from './server/adminSecurity';
+import {
+  getVapidPublicKey,
+  listAdminDevicesSanitized,
+  registerAuthorizedAdminDevice,
+  revokeAdminDevice
+} from './server/webPushService';
+import { processVerifyPayment } from './server/verifyPayment';
 import {
   getActivityDashboard,
   recordActivityEvent,
@@ -43,9 +66,23 @@ import {
   getInquiriesList,
   saveInquiry,
   updateInquiry,
-  deleteInquiry,
-  recordInquiryFromNotification
+  deleteInquiry
 } from './server/inquiryHelper';
+
+function readJsonBody(req: any): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', (chunk: any) => { body += chunk; });
+    req.on('end', () => {
+      try {
+        resolve(body ? JSON.parse(body) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
 
 function onesignalDevApiPlugin(): Plugin {
   return {
@@ -131,9 +168,18 @@ function onesignalDevApiPlugin(): Plugin {
 
         if (req.method === 'GET') {
           try {
-            const list = getInquiriesList();
             const urlObj = new URL(req.url || '', 'http://localhost');
             const planEmail = urlObj.searchParams.get('plans')?.trim().toLowerCase();
+            if (!planEmail) {
+              const auth = verifyAdminRequest(req, { requireCsrf: false });
+              if (!auth.ok) {
+                res.statusCode = auth.status;
+                res.end(JSON.stringify({ error: auth.error, inquiries: [], plans: [] }));
+                return;
+              }
+            }
+
+            const list = getInquiriesList();
             const mappedPlans = list
               .filter((i: any) => i.planCategory || i.planDecision)
               .filter((i: any) => !planEmail || String(i.email || '').trim().toLowerCase() === planEmail)
@@ -155,7 +201,7 @@ function onesignalDevApiPlugin(): Plugin {
 
             res.statusCode = 200;
             if (planEmail) {
-              res.end(JSON.stringify({ success: true, plans: mappedPlans, inquiries: list }));
+              res.end(JSON.stringify({ success: true, plans: mappedPlans }));
               return;
             }
             res.end(JSON.stringify({ success: true, inquiries: list, plans: mappedPlans }));
@@ -167,28 +213,28 @@ function onesignalDevApiPlugin(): Plugin {
         }
 
         if (req.method === 'POST') {
-          let body = '';
-          req.on('data', (chunk) => { body += chunk; });
-          req.on('end', () => {
-            try {
-              const payload = JSON.parse(body || '{}');
+          readJsonBody(req)
+            .then((payload) => {
               const result = saveInquiry(payload);
               res.statusCode = 200;
               res.end(JSON.stringify(result));
-            } catch (err: any) {
+            })
+            .catch((err: any) => {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: err?.message || 'Invalid inquiry payload' }));
-            }
-          });
+            });
           return;
         }
 
         if (req.method === 'PUT') {
-          let body = '';
-          req.on('data', (chunk) => { body += chunk; });
-          req.on('end', () => {
-            try {
-              const parsed = JSON.parse(body || '{}');
+          const auth = verifyAdminRequest(req, { requireCsrf: false });
+          if (!auth.ok) {
+            res.statusCode = auth.status;
+            res.end(JSON.stringify({ error: auth.error }));
+            return;
+          }
+          readJsonBody(req)
+            .then((parsed) => {
               const id = parsed.id;
               if (!id) {
                 res.statusCode = 400;
@@ -198,22 +244,24 @@ function onesignalDevApiPlugin(): Plugin {
               const result = updateInquiry(id, parsed.patch || parsed);
               res.statusCode = 200;
               res.end(JSON.stringify(result));
-            } catch (err: any) {
+            })
+            .catch((err: any) => {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: err?.message || 'Failed to update inquiry' }));
-            }
-          });
+            });
           return;
         }
 
         if (req.method === 'DELETE') {
-          let body = '';
-          req.on('data', (chunk) => { body += chunk; });
-          req.on('end', () => {
-            try {
+          const auth = verifyAdminRequest(req, { requireCsrf: false });
+          if (!auth.ok) {
+            res.statusCode = auth.status;
+            res.end(JSON.stringify({ error: auth.error }));
+            return;
+          }
+          readJsonBody(req)
+            .then((parsedBody) => {
               const url = new URL(req.url || '', 'http://localhost');
-              let parsedBody: any = {};
-              try { parsedBody = JSON.parse(body); } catch (_) {}
               const id = url.searchParams.get('id') || parsedBody.id;
               if (!id) {
                 res.statusCode = 400;
@@ -223,11 +271,11 @@ function onesignalDevApiPlugin(): Plugin {
               const result = deleteInquiry(id);
               res.statusCode = 200;
               res.end(JSON.stringify(result));
-            } catch (err: any) {
+            })
+            .catch((err: any) => {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: err?.message || 'Failed to delete inquiry' }));
-            }
-          });
+            });
           return;
         }
 
@@ -490,126 +538,409 @@ function onesignalDevApiPlugin(): Plugin {
           }
         });
       });
-      // Diagnostic status
-      server.middlewares.use('/api/notification-status', (_req, res) => {
-        const hasKey = Boolean(process.env.ONESIGNAL_REST_API_KEY || process.env.ONESIGNAL_API_KEY);
-        const appId = process.env.ONESIGNAL_APP_ID ? `${process.env.ONESIGNAL_APP_ID.slice(0, 8)}...` : 'default';
-        const targetId = process.env.ONESIGNAL_ADMIN_PLAYER_ID || '99a86c9f-366e-4625-9506-5af191a0297d';
-
+      // Health & Safe Diagnostic status
+      server.middlewares.use('/api/health', (_req, res) => {
         res.setHeader('Content-Type', 'application/json');
         res.statusCode = 200;
-        res.end(JSON.stringify({
-          onesignalReady: hasKey,
-          appIdPreview: appId,
-          targetAdminPlayerId: targetId,
-          timestamp: new Date().toISOString()
-        }));
+        res.end(JSON.stringify({ status: 'ok', ...getSafeNotificationHealth() }));
       });
 
-      // Recent notifications endpoint for admin real-time alerts
-      server.middlewares.use('/api/notifications/recent', (_req, res) => {
+      server.middlewares.use('/api/notification-status', (_req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        res.statusCode = 200;
+        res.end(JSON.stringify(getSafeNotificationHealth()));
+      });
+
+      // Admin Session Authentication & CSRF Token Endpoints
+      server.middlewares.use('/api/admin/session', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+
+        if (req.method === 'GET') {
+          const auth = verifyAdminRequest(req, { requireCsrf: false });
+          if (!auth.ok) {
+            res.statusCode = auth.status;
+            res.end(JSON.stringify({ authenticated: false, error: auth.error }));
+            return;
+          }
+          res.statusCode = 200;
+          res.end(JSON.stringify({
+            authenticated: true,
+            email: auth.session.email,
+            deviceId: auth.session.deviceId,
+            csrfToken: computeCsrfToken(auth.session.sid),
+            expiresAt: auth.session.exp
+          }));
+          return;
+        }
+
+        if (req.method === 'POST') {
+          const ip = getClientIp(req);
+          const limit = checkRateLimit(`admin_login:${ip}`, 15, 15 * 60 * 1000);
+          if (!limit.allowed) {
+            res.setHeader('Retry-After', String(limit.retryAfterSec));
+            res.statusCode = 429;
+            res.end(JSON.stringify({ error: 'Too many authentication attempts. Try again later.' }));
+            return;
+          }
+
+          try {
+            const body = await readJsonBody(req);
+            const { email, password, firebaseIdToken, deviceId } = body || {};
+            let verifiedEmail: string | undefined;
+
+            if (firebaseIdToken) {
+              const fb = await verifyFirebaseAdminIdToken(firebaseIdToken);
+              if (fb.ok && fb.email) verifiedEmail = fb.email;
+            }
+
+            if (!verifiedEmail && email && password) {
+              const cred = await verifyAdminCredentials(email, password);
+              if (cred.ok && cred.email) {
+                verifiedEmail = cred.email;
+              } else {
+                recordAuditLog({
+                  action: 'admin_login',
+                  actorEmail: String(email || '').toLowerCase(),
+                  status: 'denied',
+                  detail: cred.error
+                });
+                res.statusCode = 401;
+                res.end(JSON.stringify({ error: cred.error || 'Invalid administrator credentials.' }));
+                return;
+              }
+            }
+
+            if (!verifiedEmail) {
+              res.statusCode = 401;
+              res.end(JSON.stringify({ error: 'Valid administrator credentials or Firebase token required.' }));
+              return;
+            }
+
+            const { token, csrfToken, session } = createAdminSession(verifiedEmail, deviceId);
+            res.setHeader('Set-Cookie', buildAdminCookieHeader(token, req, false));
+
+            recordAuditLog({
+              action: 'admin_login',
+              actorEmail: session.email,
+              deviceId: session.deviceId,
+              status: 'success'
+            });
+
+            res.statusCode = 200;
+            res.end(JSON.stringify({
+              authenticated: true,
+              email: session.email,
+              deviceId: session.deviceId,
+              csrfToken,
+              sessionToken: token,
+              expiresAt: session.exp
+            }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err?.message || 'Admin session error' }));
+          }
+          return;
+        }
+
+        res.statusCode = 405;
+        res.end(JSON.stringify({ error: 'Method not allowed' }));
+      });
+
+      server.middlewares.use('/api/admin/logout', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+        const auth = verifyAdminRequest(req, { requireCsrf: false });
+        const body = await readJsonBody(req).catch(() => ({}));
+        const { deviceId, endpoint, onesignalSubscriptionId } = body || {};
+        if (auth.ok) {
+          revokeSessionId(auth.session.sid, auth.session.exp);
+          revokeAdminDevice({
+            sessionId: auth.session.sid,
+            deviceId: deviceId || auth.session.deviceId,
+            endpoint,
+            onesignalSubscriptionId
+          });
+          if (onesignalSubscriptionId) unregisterAdminSubscription(onesignalSubscriptionId);
+          recordAuditLog({
+            action: 'admin_logout',
+            actorEmail: auth.session.email,
+            deviceId: deviceId || auth.session.deviceId,
+            status: 'success'
+          });
+        }
+        res.setHeader('Set-Cookie', buildAdminCookieHeader('', req, true));
+        res.statusCode = 200;
+        res.end(JSON.stringify({ success: true, loggedOut: true }));
+      });
+
+      server.middlewares.use('/api/admin/vapid-public-key', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        const auth = verifyAdminRequest(req, { requireCsrf: false });
+        if (!auth.ok) {
+          res.statusCode = auth.status;
+          res.end(JSON.stringify({ error: auth.error }));
+          return;
+        }
+        res.statusCode = 200;
+        res.end(JSON.stringify({ publicKey: getVapidPublicKey() }));
+      });
+
+      server.middlewares.use('/api/admin/devices', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+
+        if (req.method === 'GET') {
+          const auth = verifyAdminRequest(req, { requireCsrf: false });
+          if (!auth.ok) {
+            res.statusCode = auth.status;
+            res.end(JSON.stringify({ error: auth.error }));
+            return;
+          }
+          res.statusCode = 200;
+          res.end(JSON.stringify({ success: true, devices: listAdminDevicesSanitized() }));
+          return;
+        }
+
+        if (req.method === 'DELETE') {
+          const auth = verifyAdminRequest(req, { requireCsrf: true });
+          if (!auth.ok) {
+            res.statusCode = auth.status;
+            res.end(JSON.stringify({ error: auth.error }));
+            return;
+          }
+          const url = new URL(req.url || '', 'http://localhost');
+          const body = await readJsonBody(req).catch(() => ({}));
+          const deviceId = String(url.searchParams.get('deviceId') || body?.deviceId || '').trim();
+          if (!deviceId) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: 'Missing deviceId' }));
+            return;
+          }
+          const revoked = revokeAdminDevice({ deviceId });
+          recordAuditLog({
+            action: 'admin_device_removed',
+            actorEmail: auth.session.email,
+            deviceId,
+            status: 'success'
+          });
+          res.statusCode = 200;
+          res.end(JSON.stringify({ success: true, revoked }));
+          return;
+        }
+
+        res.statusCode = 405;
+        res.end(JSON.stringify({ error: 'Method not allowed' }));
+      });
+
+      server.middlewares.use('/api/admin/test-notification', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+        const auth = verifyAdminRequest(req, { requireCsrf: true });
+        if (!auth.ok) {
+          res.statusCode = auth.status;
+          res.end(JSON.stringify({ error: auth.error }));
+          return;
+        }
+        try {
+          const body = await readJsonBody(req).catch(() => ({}));
+          const result = await dispatchAdminNotification({
+            eventType: body?.eventType || 'contact_enquiry',
+            clientName: body?.clientName || 'TEST ALERT',
+            email: body?.email || auth.session.email,
+            subject: body?.subject || 'Test notification from Admin panel',
+            message: body?.message || 'Verified secure admin notification test across Telegram and authorized admin devices.',
+            idempotencyKey: `test:${Date.now()}`,
+            timestamp: new Date().toISOString()
+          });
+          res.statusCode = 200;
+          res.end(JSON.stringify(result));
+        } catch (err: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: err?.message || 'Test alert error' }));
+        }
+      });
+
+      // Recent notifications endpoint for admin real-time alerts (Admin-authenticated ONLY)
+      server.middlewares.use('/api/notifications/recent', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        const auth = verifyAdminRequest(req, { requireCsrf: false });
+        if (!auth.ok) {
+          res.statusCode = auth.status;
+          res.end(JSON.stringify({ error: auth.error, notifications: [] }));
+          return;
+        }
         try {
           const list = getRecentNotifications();
-          res.setHeader('Content-Type', 'application/json');
-          res.setHeader('Cache-Control', 'no-store');
           res.statusCode = 200;
           res.end(JSON.stringify({ success: true, notifications: list }));
         } catch (err: any) {
           res.statusCode = 500;
-          res.setHeader('Content-Type', 'application/json');
           res.end(JSON.stringify({ error: err?.message || 'Failed to get notifications', notifications: [] }));
         }
       });
 
+      // Delivery ledger status endpoint (Admin-authenticated ONLY)
+      server.middlewares.use('/api/notifications/status', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        const auth = verifyAdminRequest(req, { requireCsrf: false });
+        if (!auth.ok) {
+          res.statusCode = auth.status;
+          res.end(JSON.stringify({ error: auth.error }));
+          return;
+        }
+        res.statusCode = 200;
+        res.end(JSON.stringify({ success: true, events: getNotificationDeliveryStatusList() }));
+      });
 
-      // Legacy booking endpoint
+      // Legacy booking endpoint routed through orchestrator
       server.middlewares.use('/api/notify-booking', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
         if (req.method !== 'POST') {
           res.statusCode = 405;
           res.end(JSON.stringify({ error: 'Method not allowed' }));
           return;
         }
+        const ip = getClientIp(req);
+        const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+        if (!limit.allowed) {
+          res.setHeader('Retry-After', String(limit.retryAfterSec));
+          res.statusCode = 429;
+          res.end(JSON.stringify({ error: 'Too many requests' }));
+          return;
+        }
 
-        let body = '';
-        req.on('data', (chunk) => { body += chunk; });
-        req.on('end', async () => {
-          try {
-            const payload = JSON.parse(body || '{}');
-            try {
-              recordInquiryFromNotification(payload);
-            } catch (_) {}
-            const result = await sendOneSignalPushNotification(payload);
-            res.setHeader('Content-Type', 'application/json');
-            res.statusCode = result.success ? 200 : 502;
-            res.end(JSON.stringify(result));
-          } catch (err: any) {
-            res.setHeader('Content-Type', 'application/json');
-            res.statusCode = 500;
-            res.end(JSON.stringify({ error: err?.message || 'Server error' }));
+        try {
+          const payload: AdminNotificationEvent = await readJsonBody(req);
+          if (!payload?.clientName && !payload?.email) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: 'Missing required clientName or email' }));
+            return;
           }
-        });
+          const result = await dispatchAdminNotification({
+            ...payload,
+            eventType: payload.eventType || 'inquiry_message'
+          });
+          res.statusCode = 200;
+          res.end(JSON.stringify(result));
+        } catch (err: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: err?.message || 'Server error' }));
+        }
       });
 
-      // Central notify-admin endpoint for all 8 events
+      // Central notify-admin endpoint for all supported events
       server.middlewares.use('/api/notify-admin', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
         if (req.method !== 'POST') {
           res.statusCode = 405;
           res.end(JSON.stringify({ error: 'Method not allowed' }));
           return;
         }
+        const ip = getClientIp(req);
+        const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+        if (!limit.allowed) {
+          res.setHeader('Retry-After', String(limit.retryAfterSec));
+          res.statusCode = 429;
+          res.end(JSON.stringify({ error: 'Too many notification requests. Please wait.' }));
+          return;
+        }
 
-        let body = '';
-        req.on('data', (chunk) => { body += chunk; });
-        req.on('end', async () => {
-          try {
-            const eventData: AdminNotificationEvent = JSON.parse(body || '{}');
-            try {
-              recordInquiryFromNotification(eventData);
-            } catch (_) {}
-            const result = await sendAdminOneSignalNotification(eventData);
-            res.setHeader('Content-Type', 'application/json');
-            res.statusCode = result.success ? 200 : 502;
-            res.end(JSON.stringify(result));
-          } catch (err: any) {
-            res.setHeader('Content-Type', 'application/json');
-            res.statusCode = 500;
-            res.end(JSON.stringify({ error: err?.message || 'Server error' }));
-          }
-        });
+        try {
+          const eventData = await readJsonBody(req);
+          const result = await dispatchAdminNotification(eventData);
+          res.statusCode = 200;
+          res.end(JSON.stringify(result));
+        } catch (err: any) {
+          const isValidation = /Unsupported|requires|must be/i.test(err?.message || '');
+          res.statusCode = isValidation ? 400 : 500;
+          res.end(JSON.stringify({ error: err?.message || 'Server error' }));
+        }
       });
 
-      // Admin device registration endpoint
-      server.middlewares.use('/api/register-admin-device', (req, res) => {
-        if (req.method !== 'POST') {
-          res.statusCode = 405;
-          res.end(JSON.stringify({ error: 'Method not allowed' }));
+      // Admin device registration & revocation endpoint (Admin-authenticated + CSRF-protected)
+      server.middlewares.use('/api/register-admin-device', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        const auth = verifyAdminRequest(req, { requireCsrf: true });
+        if (!auth.ok) {
+          recordAuditLog({ action: 'register_admin_device', status: 'denied', detail: auth.error });
+          res.statusCode = auth.status;
+          res.end(JSON.stringify({ error: auth.error }));
           return;
         }
 
-        let body = '';
-        req.on('data', (chunk) => { body += chunk; });
-        req.on('end', () => {
-          try {
-            const parsed = JSON.parse(body || '{}');
-            const subscriptionId = parsed.subscriptionId;
-            if (!subscriptionId) {
+        try {
+          const body = await readJsonBody(req);
+          if (req.method === 'DELETE') {
+            const { subscriptionId, endpoint, deviceId } = body || {};
+            const revoked = revokeAdminDevice({
+              deviceId: deviceId || auth.session.deviceId,
+              sessionId: auth.session.sid,
+              endpoint,
+              onesignalSubscriptionId: subscriptionId
+            });
+            if (subscriptionId) unregisterAdminSubscription(subscriptionId);
+            recordAuditLog({
+              action: 'revoke_admin_device',
+              actorEmail: auth.session.email,
+              deviceId: deviceId || auth.session.deviceId,
+              status: 'success'
+            });
+            res.statusCode = 200;
+            res.end(JSON.stringify({ success: true, revoked }));
+            return;
+          }
+
+          if (req.method === 'POST') {
+            const { subscriptionId, pushSubscription, deviceId } = body || {};
+            if (!subscriptionId && !pushSubscription?.endpoint) {
               res.statusCode = 400;
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ error: 'Missing subscriptionId' }));
+              res.end(JSON.stringify({ error: 'Missing pushSubscription or subscriptionId' }));
               return;
             }
-            registerAdminSubscription(subscriptionId);
-            res.setHeader('Content-Type', 'application/json');
+            const device = registerAuthorizedAdminDevice(auth.session, {
+              deviceId: deviceId || auth.session.deviceId,
+              pushSubscription: pushSubscription || null,
+              onesignalSubscriptionId: subscriptionId || null,
+              userAgent: String(req.headers?.['user-agent'] || '')
+            });
+            if (subscriptionId) registerAdminSubscription(subscriptionId);
+            recordAuditLog({
+              action: 'register_admin_device',
+              actorEmail: auth.session.email,
+              deviceId: device.deviceId,
+              status: 'success'
+            });
             res.statusCode = 200;
-            res.end(JSON.stringify({ success: true, registered: subscriptionId }));
-          } catch (err: any) {
-            res.statusCode = 500;
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ error: err?.message || 'Failed to register device' }));
+            res.end(JSON.stringify({
+              success: true,
+              deviceId: device.deviceId,
+              approved: device.approved,
+              active: device.active
+            }));
+            return;
           }
-        });
-      });
 
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+        } catch (err: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: err?.message || 'Failed to manage admin device' }));
+        }
+      });
 
       // STEP 1: Backend Create Order (Razorpay Standard Checkout)
       server.middlewares.use('/api/create-order', (req, res) => {
@@ -643,123 +974,25 @@ function onesignalDevApiPlugin(): Plugin {
 
       // STEP 3: Backend Verify Payment Signature (Razorpay & Webhooks)
       server.middlewares.use('/api/verify-payment', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
         if (req.method !== 'POST') {
           res.statusCode = 405;
-          res.setHeader('Content-Type', 'application/json');
           res.end(JSON.stringify({ error: 'Method not allowed' }));
           return;
         }
 
-        let body = '';
-        req.on('data', (chunk) => { body += chunk; });
-        req.on('end', async () => {
-          try {
-            const payload = JSON.parse(body || '{}');
-            const { 
-              razorpay_order_id, 
-              razorpay_payment_id, 
-              razorpay_signature,
-              paymentId, 
-              orderId, 
-              amount, 
-              clientName, 
-              email, 
-              phone,
-              packageName,
-              projectId, 
-              status 
-            } = payload;
-
-            const isRazorpayVerification = Boolean(
-              razorpay_signature || 
-              (razorpay_order_id && razorpay_payment_id)
-            );
-
-            if (isRazorpayVerification) {
-              // 1. Verify Razorpay HMAC-SHA256 signature
-              const verifyResult = handleVerifyRazorpaySignature(payload);
-              if (!verifyResult.verified) {
-                res.statusCode = verifyResult.statusCode;
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify({ 
-                  success: false, 
-                  verified: false, 
-                  error: verifyResult.error || 'Invalid signature' 
-                }));
-                return;
-              }
-
-              // 2. Verified successfully - Trigger admin notification
-              const resolvedPaymentId = razorpay_payment_id || paymentId;
-              const resolvedOrderId = razorpay_order_id || orderId;
-
-              const notificationResult = await sendAdminOneSignalNotification({
-                eventType: 'payment_success',
-                clientName: clientName || 'Valued Client',
-                email: email || '',
-                phone: phone || '',
-                amount: amount || 0,
-                paymentId: resolvedPaymentId,
-                orderId: resolvedOrderId,
-                packageName: packageName || 'Service Package',
-                projectId: projectId || packageName || 'Razorpay Gateway',
-                timestamp: new Date().toISOString()
-              });
-
-              res.setHeader('Content-Type', 'application/json');
-              res.statusCode = 200;
-              res.end(JSON.stringify({
-                success: true,
-                verified: true,
-                order_id: resolvedOrderId,
-                payment_id: resolvedPaymentId,
-                amount: amount,
-                message: 'Payment verified successfully',
-                notification: notificationResult
-              }));
-              return;
-            }
-
-            // Legacy direct UPI verification fallback
-            if (!paymentId || !amount) {
-              res.statusCode = 400;
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ error: 'Invalid payment payload' }));
-              return;
-            }
-
-            if (status !== 'success' && status !== 'captured' && status !== 'paid' && status !== undefined) {
-              res.statusCode = 400;
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ error: `Payment not verified. Status: ${status}` }));
-              return;
-            }
-
-            const result = await sendAdminOneSignalNotification({
-              eventType: 'payment_success',
-              clientName: clientName || 'Valued Client',
-              email: email || '',
-              amount: amount,
-              paymentId: paymentId,
-              orderId: orderId || `ord_${Date.now()}`,
-              projectId: projectId || 'NexusPay / Architecture',
-              timestamp: new Date().toISOString()
-            });
-
-            res.setHeader('Content-Type', 'application/json');
-            res.statusCode = 200;
-            res.end(JSON.stringify({
-              verified: true,
-              paymentId,
-              amount,
-              notification: result
-            }));
-          } catch (err: any) {
-            res.setHeader('Content-Type', 'application/json');
-            res.statusCode = 500;
-            res.end(JSON.stringify({ error: err?.message || 'Server error during payment verification' }));
-          }
-        });
+        try {
+          const payload = await readJsonBody(req);
+          const result = await processVerifyPayment(payload, {
+            sendAdminOneSignalNotification: dispatchAdminNotification,
+            handleVerifyRazorpaySignature
+          });
+          res.statusCode = result.status;
+          res.end(JSON.stringify(result.body));
+        } catch (err: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: err?.message || 'Server error during payment verification' }));
+        }
       });
     },
   };

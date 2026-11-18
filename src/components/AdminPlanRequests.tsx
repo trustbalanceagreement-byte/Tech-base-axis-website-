@@ -16,7 +16,7 @@ interface Props {
 const fmt = (iso?: string) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
 
-const BOOKING_EVENTS = ['package_booking', 'payment_success'];
+const BOOKING_EVENTS = ['package_booking', 'maintenance_booking', 'maintenance_package_booking', 'payment_success'];
 
 export const AdminPlanRequests: React.FC<Props> = ({ inquiries, packages = [], onDecide }) => {
   const [cat, setCat] = useState<Cat>('subscription');

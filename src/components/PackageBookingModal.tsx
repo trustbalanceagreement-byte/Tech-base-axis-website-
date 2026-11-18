@@ -108,7 +108,7 @@ interface PackageBookingModalProps {
   isOpen: boolean;
   plan: BookingPlan | null;
   onClose: () => void;
-  onConfirmBooking: (inquiry: ClientInquiry) => void;
+  onConfirmBooking: (inquiry: ClientInquiry) => Promise<boolean> | boolean | void;
   onNavigate: (section: NavSection) => void;
 }
 
@@ -217,11 +217,12 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       await launchRazorpayCheckout({
         amountInRupees: totalPrice,
         packageName: plan.name,
+        planCategory: plan.category,
         clientName: trimmedName,
         email: trimmedEmail,
         phone: phone.trim() || undefined,
         description: `Tech Base Axis - ${plan.name} Architecture Package`,
-        onSuccess: (paymentData) => {
+        onSuccess: async (paymentData) => {
           setIsProcessingRazorpay(false);
 
           const formattedTotalPrice = `₹${totalPrice.toLocaleString('en-IN')}`;
@@ -259,7 +260,35 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
             }
           } catch (_) {}
 
-          onConfirmBooking(paidInquiry);
+          const savedOk = await Promise.resolve(onConfirmBooking(paidInquiry)).catch(() => false);
+          if (savedOk !== false && !paymentData.verifyResponse?.notification) {
+            fetch('/api/notify-admin', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                eventType: 'payment_success',
+                eventId: paymentData.paymentId,
+                idempotencyKey: `payment:${paymentData.paymentId}`,
+                planCategory: plan.category,
+                clientId: paidInquiry.id,
+                clientName: trimmedName,
+                clientEmail: trimmedEmail,
+                email: trimmedEmail,
+                clientPhone: phone.trim() || '',
+                phone: phone.trim() || '',
+                packageName: plan.name,
+                packagePrice: totalPrice,
+                totalPrice: totalPrice,
+                amount: totalPrice,
+                paymentId: paymentData.paymentId,
+                orderId: paymentData.orderId,
+                bookingId: paidInquiry.id,
+                details: paidInquiry.details,
+                notes: notes.trim() || undefined,
+                timestamp: paidInquiry.createdAt
+              })
+            }).catch(() => {});
+          }
           setConfirmedInquiry(paidInquiry);
         },
         onDismiss: () => {
@@ -283,7 +312,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setValidationError(null);
 
@@ -316,6 +345,9 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       ? ` | Extra Add-ons (${addOnNames.length}): ${addOnNames.join(', ')}`
       : ' | No Extra Add-ons';
 
+    const bookingEventType: 'maintenance_booking' | 'package_booking' =
+      plan.category === 'maintenance' ? 'maintenance_booking' : 'package_booking';
+
     const orderData: PaymentOrderData = {
       bookingId: `inq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       clientName: trimmedName,
@@ -325,12 +357,13 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       packagePrice: basePrice,
       totalPrice: totalPrice,
       addOns: selectedAddOns.map((a) => a.name),
-      details: `[PACKAGE BOOKING] Plan: ${plan.name} (Base: ${formattedBasePrice}). Total: ${formattedTotalPrice}${periodStr ? ' ' + periodStr : ''}.${addOnSummary}. ${phone ? `WhatsApp/Phone: ${phone}. ` : ''}${notes ? `Notes: ${notes}` : ''}`,
+      details: `[${plan.category === 'maintenance' ? 'MAINTENANCE PACKAGE BOOKING' : 'PACKAGE BOOKING'}] Plan: ${plan.name} (Base: ${formattedBasePrice}). Total: ${formattedTotalPrice}${periodStr ? ' ' + periodStr : ''}.${addOnSummary}. ${phone ? `WhatsApp/Phone: ${phone}. ` : ''}${notes ? `Notes: ${notes}` : ''}`,
       notes: notes.trim() || undefined,
-      period: plan.period
+      period: plan.period,
+      planCategory: plan.category
     };
 
-    // STEP 3: Record new inquiry and dispatch instant OneSignal push notification
+    // STEP 3: Save new inquiry first and confirm persistence before triggering admin notifications
     const newBookingInquiry: ClientInquiry = {
       id: orderData.bookingId,
       clientName: trimmedName,
@@ -349,12 +382,21 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       status: 'New',
       priority: 'High',
       notes: notes.trim() || undefined,
-      eventType: 'package_booking',
+      eventType: bookingEventType,
       orderId: orderData.bookingId,
       ...(plan.category ? { planCategory: plan.category, planTerm: plan.term || 'monthly', planDecision: 'pending' as const } : {})
     };
 
-    onConfirmBooking(newBookingInquiry);
+    setIsSubmitting(true);
+    let savedToDb = false;
+    try {
+      const res = await Promise.resolve(onConfirmBooking(newBookingInquiry));
+      savedToDb = res !== false;
+    } catch {
+      savedToDb = false;
+    } finally {
+      setIsSubmitting(false);
+    }
 
     try {
       if (trimmedEmail) {
@@ -362,27 +404,31 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       }
     } catch (_) {}
 
-    // Call backend REST API to push notification directly to OneSignal devices
-    fetch('/api/notify-admin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        eventType: 'package_booking',
-        clientId: orderData.bookingId,
-        clientName: trimmedName,
-        clientEmail: trimmedEmail,
-        email: trimmedEmail,
-        clientPhone: phone.trim() || '',
-        phone: phone.trim() || '',
-        packageName: plan.name,
-        packagePrice: totalPrice,
-        totalPrice: totalPrice,
-        bookingId: orderData.bookingId,
-        details: orderData.details,
-        notes: notes.trim() || undefined,
-        timestamp: newBookingInquiry.createdAt
-      })
-    }).catch((err) => console.warn('[OneSignal] Package booking alert notice:', err));
+    if (savedToDb) {
+      fetch('/api/notify-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventType: bookingEventType,
+          eventId: orderData.bookingId,
+          idempotencyKey: `${bookingEventType}:${orderData.bookingId}`,
+          planCategory: plan.category,
+          clientId: orderData.bookingId,
+          clientName: trimmedName,
+          clientEmail: trimmedEmail,
+          email: trimmedEmail,
+          clientPhone: phone.trim() || '',
+          phone: phone.trim() || '',
+          packageName: plan.name,
+          packagePrice: totalPrice,
+          totalPrice: totalPrice,
+          bookingId: orderData.bookingId,
+          details: orderData.details,
+          notes: notes.trim() || undefined,
+          timestamp: newBookingInquiry.createdAt
+        })
+      }).catch((err) => console.warn('[Admin Notify] Package booking alert notice:', err));
+    }
 
     // STEP 4: Open professional UPI Payment Page
     setPaymentOrder(orderData);

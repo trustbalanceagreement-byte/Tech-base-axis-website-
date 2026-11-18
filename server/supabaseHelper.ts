@@ -300,6 +300,34 @@ export async function getAdminDevicesFromSupabase(): Promise<string[] | null> {
   }
 }
 
+export async function syncAdminDataToSupabase(storagePath: string, payload: unknown): Promise<boolean> {
+  try {
+    const jsonBuffer = Buffer.from(JSON.stringify(payload, null, 2), 'utf8');
+    const { error } = await supabaseServerClient.storage
+      .from(SUPABASE_BUCKET_NAME)
+      .upload(storagePath, jsonBuffer, {
+        contentType: 'application/json',
+        cacheControl: '0',
+        upsert: true
+      });
+    return !error;
+  } catch (_) {
+    return false;
+  }
+}
+
+export async function getAdminDataFromSupabase<T = any>(storagePath: string): Promise<T | null> {
+  try {
+    const { data, error } = await supabaseServerClient.storage
+      .from(SUPABASE_BUCKET_NAME)
+      .download(storagePath);
+    if (error || !data) return null;
+    return JSON.parse(await data.text()) as T;
+  } catch (_) {
+    return null;
+  }
+}
+
 
 /**
  * Express / Connect request handler for /api/supabase/upload

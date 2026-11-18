@@ -18,7 +18,7 @@ interface PackagesSectionProps {
   inquiries?: ClientInquiry[];
   onNavigate: (section: NavSection) => void;
   onSelectPackage: (pkg: ServicePackage) => void;
-  onInquirySubmitted?: (inquiry: ClientInquiry) => void;
+  onInquirySubmitted?: (inquiry: ClientInquiry) => Promise<boolean> | boolean | void;
 }
 
 export const PackagesSection: React.FC<PackagesSectionProps> = ({
@@ -446,8 +446,9 @@ export const PackagesSection: React.FC<PackagesSectionProps> = ({
         onClose={() => setSelectedBookingPlan(null)}
         onConfirmBooking={(inquiry) => {
           if (onInquirySubmitted) {
-            onInquirySubmitted(inquiry);
+            return onInquirySubmitted(inquiry);
           }
+          return true;
         }}
         onNavigate={(section) => {
           setSelectedBookingPlan(null);

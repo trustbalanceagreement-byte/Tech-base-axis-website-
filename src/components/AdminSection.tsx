@@ -59,6 +59,14 @@ import { AdminContactInbox } from './AdminContactInbox';
 import { AdminPlanRequests } from './AdminPlanRequests';
 import { updateInquiryInCloud } from '../data/inquiryData';
 import { requestPushPermission, runWithOneSignal } from '../utils/onesignal';
+import {
+  establishAdminSession,
+  ensureAdminSessionFromServer,
+  subscribeAdminDevicePush,
+  registerOneSignalIdWithAdminSession,
+  logoutAdminSession,
+  getAdminAuthHeaders
+} from '../utils/adminPush';
 import { updatePackagesFromCloud, isSubscriptionPackage, isMaintenancePackage } from '../data/pricingData';
 
 interface AdminSectionProps {
@@ -421,6 +429,9 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
       } else if (alertType === 'quote_request' || latest.projectType?.toLowerCase().includes('quote')) {
         alertType = 'quote_request';
         title = 'New Project Quote Requested';
+      } else if (alertType === 'maintenance_booking' || alertType === 'maintenance_package_booking' || latest.planCategory === 'maintenance') {
+        alertType = 'maintenance_booking';
+        title = 'New Maintenance Package Booking Received';
       } else if (alertType === 'package_booking' || latest.selectedPackage) {
         alertType = 'package_booking';
         title = 'New Package Booking Received';
@@ -447,7 +458,11 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
 
     const checkRecentNotifications = async () => {
       try {
-        const res = await fetch('/api/notifications/recent', { cache: 'no-store' });
+        const res = await fetch('/api/notifications/recent', {
+          cache: 'no-store',
+          credentials: 'include',
+          headers: getAdminAuthHeaders()
+        });
         if (!res.ok) return;
         const data = await res.json();
         if (!isMounted || !data?.success || !Array.isArray(data.notifications)) return;
@@ -465,7 +480,7 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
           const latest = unread[0];
 
           // Auto refresh inquiry table if an inquiry/booking arrived
-          if (['appointment', 'quote_request', 'contact_enquiry', 'package_booking'].includes(latest.eventType)) {
+          if (['appointment', 'quote_request', 'contact_enquiry', 'package_booking', 'maintenance_booking', 'maintenance_package_booking'].includes(latest.eventType)) {
             onRefreshInquiries?.();
           }
 
@@ -478,6 +493,8 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
             alertTitle = 'New Project Quote Requested';
           } else if (latest.eventType === 'contact_enquiry') {
             alertTitle = 'New Client Enquiry';
+          } else if (latest.eventType === 'maintenance_booking' || latest.eventType === 'maintenance_package_booking') {
+            alertTitle = 'New Maintenance Package Booking Received';
           } else if (latest.eventType === 'package_booking') {
             alertTitle = 'New Package Booking Received';
           } else if (latest.eventType === 'review_submitted') {
@@ -530,6 +547,9 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
       } else if (alertType === 'quote_request' || detail.projectType?.toLowerCase().includes('quote')) {
         alertType = 'quote_request';
         title = 'New Project Quote Requested';
+      } else if (alertType === 'maintenance_booking' || alertType === 'maintenance_package_booking' || detail.planCategory === 'maintenance') {
+        alertType = 'maintenance_booking';
+        title = 'New Maintenance Package Booking Received';
       } else if (alertType === 'package_booking' || detail.selectedPackage) {
         alertType = 'package_booking';
         title = 'New Package Booking Received';
@@ -628,19 +648,15 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
   };
 
   // Automatically register this exact device/phone where Admin Console is open as the active admin device
-  const registerCurrentDeviceAsAdmin = (OneSignal: any) => {
+  const registerCurrentDeviceAsAdmin = (OneSignal?: any) => {
     try {
-      if (OneSignal.User?.addTag) {
+      if (OneSignal?.User?.addTag) {
         OneSignal.User.addTag('role', 'admin');
         OneSignal.User.addTag('is_active_admin', 'true');
       }
-      const subId = OneSignal.User?.PushSubscription?.id;
+      const subId = OneSignal?.User?.PushSubscription?.id;
       if (subId) {
-        fetch('/api/register-admin-device', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ subscriptionId: subId })
-        }).catch(() => {});
+        registerOneSignalIdWithAdminSession(subId).catch(() => {});
       }
     } catch {
       // Non-blocking
@@ -648,12 +664,24 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
   };
 
   useEffect(() => {
-    // Only a signed-in admin may turn this device into an admin alert device.
-    // Merely opening the admin page (or being a client) must never register it.
-    if (!isAdmin) return;
+    // Only a signed-in/unlocked admin may turn this device into an admin alert device.
+    if (!isAdmin && !isConsoleUnlocked) return;
+
+    const browserGranted = typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted';
+    if (browserGranted) {
+      setPushPermission(true);
+      ensureAdminSessionFromServer().then((ok) => {
+        if (ok) {
+          subscribeAdminDevicePush({ requestPermission: false }).then((res) => {
+            if (res.ok) setPushPermission(true);
+          }).catch(() => {});
+        }
+      }).catch(() => {});
+    }
+
     runWithOneSignal((OneSignal) => {
       if (OneSignal.Notifications) {
-        const isGranted = Boolean(OneSignal.Notifications.permission);
+        const isGranted = Boolean(OneSignal.Notifications.permission) || browserGranted;
         setPushPermission(isGranted);
         if (isGranted) {
           registerCurrentDeviceAsAdmin(OneSignal);
@@ -663,57 +691,60 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
             setPushPermission(Boolean(granted));
             if (granted) {
               registerCurrentDeviceAsAdmin(OneSignal);
+              subscribeAdminDevicePush({ requestPermission: false }).catch(() => {});
             }
           });
         }
       }
       registerCurrentDeviceAsAdmin(OneSignal);
     });
-  }, [isAdmin]);
+  }, [isAdmin, isConsoleUnlocked]);
 
   const [testBusy, setTestBusy] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Sends a real test alert and shows exactly where it fails (backend missing, key missing, no admin device...)
+  // Sends a real authenticated admin test alert across Telegram + Admin Web Push + OneSignal
   const handleTestAlert = async () => {
     setTestBusy(true);
     setTestResult(null);
     try {
-      let status: any = null;
-      let statusCode = 0;
-      try {
-        const sr = await fetch('/api/notification-status', { cache: 'no-store' });
-        statusCode = sr.status;
-        status = await sr.json();
-      } catch (_) {}
-
-      if (!status) {
-        setTestResult({ ok: false, text: `Backend not reachable: /api/notification-status returned HTTP ${statusCode || 'error'}. The /api functions are not deployed on this host yet.` });
-        return;
-      }
-      if (!status.onesignalReady) {
-        setTestResult({ ok: false, text: 'OneSignal REST API key is missing on the server. Add ONESIGNAL_REST_API_KEY in Vercel > Settings > Environment Variables, then Redeploy.' });
+      const hasSession = await ensureAdminSessionFromServer();
+      if (!hasSession) {
+        setTestResult({ ok: false, text: 'Admin server session is inactive. Please lock/unlock the Admin Console with your credentials to authorize this device.' });
         return;
       }
 
-      const r = await fetch('/api/notify-admin', {
+      const r = await fetch('/api/admin/test-notification', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAdminAuthHeaders()
+        },
         body: JSON.stringify({
-          eventType: 'contact_enquiry',
-          clientName: 'TEST ALERT',
-          email: user?.email || 'test@techbaseaxis.com',
-          subject: 'Test notification from Admin panel',
-          message: 'If you can read this on your phone, admin alerts work.',
-          idempotencyKey: `test:${Date.now()}`
+          eventType: 'contact_enquiry'
         })
       });
       const data: any = await r.json().catch(() => ({}));
-      if (data?.success) {
-        setTestResult({ ok: true, text: 'Test alert sent to OneSignal. It should appear on this admin device in a few seconds. If it does not, check the phone\'s notification settings for this browser.' });
+      if (r.ok && (data?.success || data?.telegram?.status === 'sent' || data?.webPush?.status === 'sent' || data?.onesignal?.status === 'sent')) {
+        const tgSummary = data?.telegram?.status === 'sent'
+          ? 'Telegram: Sent'
+          : data?.telegram?.status === 'skipped'
+          ? 'Telegram: Token not set'
+          : `Telegram: ${data?.telegram?.error || 'Failed'}`;
+        const wpSummary = data?.webPush?.status === 'sent'
+          ? `Browser Push: Sent (${data.webPush.delivered}/${data.webPush.attempted})`
+          : `Browser Push: ${data?.webPush?.error || data?.webPush?.status || 'Skipped'}`;
+        const osSummary = data?.onesignal?.status === 'sent'
+          ? 'OneSignal: Sent'
+          : `OneSignal: ${data?.onesignal?.status || 'Skipped'}`;
+        setTestResult({
+          ok: true,
+          text: `Test notification dispatched (Event ID: ${data.eventId}). ${tgSummary} | ${wpSummary} | ${osSummary}`
+        });
       } else {
-        const detail = JSON.stringify(data?.errors || data?.error || data).slice(0, 400);
-        setTestResult({ ok: false, text: `OneSignal did not deliver the alert: ${detail}. Tip: sign in as admin on this device, allow notifications, reload and try again. Also check that ONESIGNAL_APP_ID matches the app the REST key belongs to.` });
+        const detail = JSON.stringify(data?.error || data?.telegram || data?.webPush || data).slice(0, 400);
+        setTestResult({ ok: false, text: `Test notification could not be delivered: ${detail}` });
       }
     } finally {
       setTestBusy(false);
@@ -723,15 +754,22 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
   const handleEnablePush = async () => {
     setPushLoading(true);
     try {
-      const granted = await requestPushPermission();
+      await ensureAdminSessionFromServer();
+      const pushRes = await subscribeAdminDevicePush({ requestPermission: true });
+      let onesignalGranted = false;
+      try {
+        onesignalGranted = await requestPushPermission();
+      } catch (_) {}
+
+      const granted = pushRes.ok || onesignalGranted || (typeof Notification !== 'undefined' && Notification.permission === 'granted');
       setPushPermission(granted);
       if (granted) {
         runWithOneSignal((OneSignal) => {
           registerCurrentDeviceAsAdmin(OneSignal);
         });
-        triggerToast('Push notifications enabled for this admin device!');
+        triggerToast(pushRes.ok ? 'Admin Web Push notifications enabled for this device!' : (pushRes.reason || 'Push notifications enabled!'));
       } else {
-        triggerToast('Notification permission dismissed or denied.');
+        triggerToast(pushRes.reason || 'Notification permission dismissed or denied.');
       }
     } finally {
       setPushLoading(false);
@@ -806,11 +844,19 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
         setAttemptState(getDailyAttemptState());
         setCountdownText('');
 
+        let firebaseIdToken = '';
         try {
-          await signInWithEmailAndPassword(auth, emailTrim, pass);
+          const cred = await signInWithEmailAndPassword(auth, emailTrim, pass);
+          firebaseIdToken = await cred.user.getIdToken().catch(() => '');
         } catch {
           // Continue with verified custom admin session
         }
+
+        await establishAdminSession({
+          email: emailTrim,
+          password: pass,
+          firebaseIdToken: firebaseIdToken || undefined
+        });
 
         setCustomAdminUser({
           uid: 'tba-founder-verified',
@@ -825,6 +871,13 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
         try {
           sessionStorage.setItem('tba_admin_console_session_unlocked', 'true');
         } catch (_) {}
+
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          subscribeAdminDevicePush({ requestPermission: false }).then((res) => {
+            if (res.ok) setPushPermission(true);
+          }).catch(() => {});
+        }
+
         setAuthSuccess('Founder Identity Verified! Access Granted.');
         triggerToast('Welcome back, Founder Bikram Ghosh.');
         setAuthLoading(false);
@@ -840,10 +893,24 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
           clearDailyFailures();
           setAttemptState(getDailyAttemptState());
           setCountdownText('');
+
+          const firebaseIdToken = await cred.user.getIdToken().catch(() => '');
+          await establishAdminSession({
+            email: authenticatedEmail,
+            firebaseIdToken: firebaseIdToken || undefined
+          });
+
           setIsConsoleUnlocked(true);
           try {
             sessionStorage.setItem('tba_admin_console_session_unlocked', 'true');
           } catch (_) {}
+
+          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            subscribeAdminDevicePush({ requestPermission: false }).then((res) => {
+              if (res.ok) setPushPermission(true);
+            }).catch(() => {});
+          }
+
           setAuthSuccess('Administrator authenticated! Unlocking Console...');
           triggerToast('Admin console unlocked successfully.');
           setAuthLoading(false);
@@ -894,11 +961,15 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
     }
   };
 
-  const handleLockConsole = () => {
+  const handleLockConsole = async () => {
+    try {
+      await logoutAdminSession();
+    } catch (_) {}
     try {
       sessionStorage.removeItem('tba_admin_console_session_unlocked');
     } catch (_) {}
     setIsConsoleUnlocked(false);
+    setPushPermission(false);
     triggerToast('Admin Console locked.');
     onNavigate('home');
   };
@@ -1340,6 +1411,8 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
         return 'bg-red-500/15 text-red-400 border-red-500/30';
       case 'quote_request':
         return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
+      case 'maintenance_booking':
+      case 'maintenance_package_booking':
       case 'package_booking':
         return 'bg-purple-500/15 text-purple-400 border-purple-500/30';
       case 'review_submitted':
@@ -1358,6 +1431,9 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
         return 'APPOINTMENT';
       case 'quote_request':
         return 'GET QUOTE';
+      case 'maintenance_booking':
+      case 'maintenance_package_booking':
+        return 'MAINTENANCE';
       case 'package_booking':
         return 'BOOKING';
       case 'review_submitted':
@@ -1376,6 +1452,8 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
         return <Calendar className="w-3 h-3 text-red-400 shrink-0" />;
       case 'quote_request':
         return <IndianRupee className="w-3 h-3 text-amber-400 shrink-0" />;
+      case 'maintenance_booking':
+      case 'maintenance_package_booking':
       case 'package_booking':
         return <Package className="w-3 h-3 text-purple-400 shrink-0" />;
       case 'review_submitted':
@@ -1654,7 +1732,7 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
         const adminTabs: { id: 'addons' | 'packages' | 'plans' | 'projects' | 'inquiries' | 'activity'; label: string; icon: React.ElementType; badge?: string }[] = [
           { id: 'addons', label: 'ADD-ONS', icon: Puzzle },
           { id: 'packages', label: 'PRICE CONTROL', icon: IndianRupee, badge: String(packages.length) },
-          { id: 'plans', label: 'PLAN REQUESTS', icon: Layers, badge: `${inquiries.filter((i) => (i.planCategory || ['package_booking', 'payment_success'].includes(i.eventType || '') || i.company === 'Direct Package Booking') && (i.planDecision || 'pending') === 'pending').length} NEW` },
+          { id: 'plans', label: 'PLAN REQUESTS', icon: Layers, badge: `${inquiries.filter((i) => (i.planCategory || ['package_booking', 'maintenance_booking', 'maintenance_package_booking', 'payment_success'].includes(i.eventType || '') || i.company === 'Direct Package Booking') && (i.planDecision || 'pending') === 'pending').length} NEW` },
           { id: 'projects', label: 'PROJECTS', icon: FolderGit2, badge: String(projects.length) },
           { id: 'inquiries', label: 'CLIENT INQUIRIES', icon: Users, badge: `${newInquiries} NEW` },
           { id: 'activity', label: 'ACTIVITY', icon: Activity }

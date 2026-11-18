@@ -14,11 +14,15 @@ import { recordInquiryFromNotification } from './inquiryHelper.ts';
  * and NEVER exposed to frontend or client bundles.
  */
 
+import { getApprovedAdminOneSignalIds } from './webPushService.ts';
+
 export interface AdminNotificationEvent {
   eventType: 
     | 'account_created'
     | 'user_signup'
     | 'package_booking'
+    | 'maintenance_booking'
+    | 'maintenance_package_booking'
     | 'appointment'
     | 'quote_request'
     | 'contact_enquiry'
@@ -28,6 +32,8 @@ export interface AdminNotificationEvent {
     | 'revision_request'
     | 'support_request'
     | 'review_submitted';
+  eventId?: string;
+  planCategory?: 'subscription' | 'maintenance';
   
   // Client identification
   clientId?: string;
@@ -105,20 +111,6 @@ export interface OneSignalNotificationResponse {
 
 // Default identifiers (Can be overridden via server environment variables)
 const DEFAULT_APP_ID = 'f9cfc686-a78c-445f-a436-8b6bb2e6bdff';
-const DEFAULT_ADMIN_PLAYER_ID = '99a86c9f-366e-4625-9506-5af191a0297d';
-const DEFAULT_ADMIN_SUBSCRIPTION_ID = 'f860ea79-2143-41ca-8f77-e7008dd7d025';
-
-// Admin accounts. Their devices are linked to OneSignal as external_id = email
-// (the website calls OneSignal.login(email) when an admin is signed in), so alerts
-// follow the admin's phone/browser and reach NOBODY else. Override with ADMIN_EMAILS (comma separated).
-function getAdminEmails(): string[] {
-  const fromEnv = (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  if (fromEnv.length) return fromEnv;
-  return ['techbaseaxis@gmail.com', 'techbaseaixe@gmail.com', 'bgho40185@gmail.com'];
-}
 
 const dataDir = path.join(process.cwd(), 'data');
 const adminDevicesFilePath = path.join(dataDir, 'admin_devices.json');
@@ -165,6 +157,18 @@ export function registerAdminSubscription(subId: string): void {
       syncAdminDevicesToSupabase(Array.from(activeAdminSubscriptions)).catch(() => {});
     } catch (_) {}
     console.log(`[OneSignal] Admin phone/device registered: ${cleanId}. Total active admin devices: ${activeAdminSubscriptions.size}`);
+  }
+}
+
+export function unregisterAdminSubscription(subId: string): void {
+  if (!subId) return;
+  const cleanId = String(subId).trim();
+  if (activeAdminSubscriptions.delete(cleanId)) {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(adminDevicesFilePath, JSON.stringify(Array.from(activeAdminSubscriptions), null, 2), 'utf8');
+      syncAdminDevicesToSupabase(Array.from(activeAdminSubscriptions)).catch(() => {});
+    } catch (_) {}
   }
 }
 
@@ -233,51 +237,6 @@ function formatCurrency(val?: number | string): string {
   return num.toLocaleString('en-IN');
 }
 
-/**
- * Resolves active subscription IDs for admin player/user ID.
- * Queries OneSignal v16 User API and auto-heals any muted subscription flag.
- */
-async function resolveAdminSubscriptions(appId: string, apiKey: string, adminPlayerId: string): Promise<string[]> {
-  const subscriptions: string[] = [];
-  const primarySubId = process.env.ONESIGNAL_ADMIN_SUBSCRIPTION_ID || DEFAULT_ADMIN_SUBSCRIPTION_ID;
-
-  try {
-    const res = await fetch(`https://api.onesignal.com/apps/${appId}/users/by/onesignal_id/${adminPlayerId}`, {
-      headers: {
-        'Authorization': `Key ${apiKey}`,
-        'Content-Type': 'application/json'
-      }
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data?.subscriptions)) {
-        for (const sub of data.subscriptions) {
-          if (sub.token && sub.id) {
-            subscriptions.push(sub.id);
-            // Self-healing: if subscription was disabled or notification_types < 0, re-enable
-            if (sub.enabled === false || (sub.notification_types !== undefined && sub.notification_types < 0)) {
-              fetch(`https://api.onesignal.com/apps/${appId}/subscriptions/${sub.id}`, {
-                method: 'PATCH',
-                headers: { 'Authorization': `Key ${apiKey}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ subscription: { enabled: true, notification_types: 1 } })
-              }).catch(() => {});
-            }
-          }
-        }
-      }
-    }
-  } catch (err: any) {
-    console.warn('[OneSignal] Notice: Dynamic user subscription query completed:', err?.message || err);
-  }
-
-  // Fallback to primary known subscription ID if array is empty
-  if (subscriptions.length === 0 && primarySubId && !subscriptions.includes(primarySubId)) {
-    subscriptions.push(primarySubId);
-  }
-
-  return subscriptions;
-}
 
 /**
  * Builds the notification title and actionable body according to the Tech Base Axis spec.
@@ -300,15 +259,22 @@ function buildNotificationContent(event: AdminNotificationEvent): { title: strin
       break;
     }
 
+    case 'maintenance_booking':
+    case 'maintenance_package_booking':
     case 'package_booking': {
       const pkgName = event.packageName || event.selectedPackage || 'Custom Package';
       const amountVal = formatCurrency(event.packagePrice || event.totalPrice || event.amount);
-      title = '🔥 New Package Booking';
+      const isMaint =
+        event.eventType === 'maintenance_booking' ||
+        event.eventType === 'maintenance_package_booking' ||
+        event.planCategory === 'maintenance' ||
+        String(pkgName).toLowerCase().includes('maintenance');
+      title = isMaint ? '🛠️ New Maintenance Package Booking' : '🔥 New Package Booking';
       body = amountVal 
         ? `${clientName} booked ${pkgName} for ₹${amountVal}.` 
         : `${clientName} booked ${pkgName}.`;
       const id = event.bookingId || event.inquiryId || '';
-      deepLink = id ? `${baseUrl}/admin?tab=inquiries` : `${baseUrl}/admin?tab=inquiries`;
+      deepLink = id ? `${baseUrl}/admin?tab=plans` : `${baseUrl}/admin?tab=inquiries`;
       break;
     }
 
@@ -426,7 +392,6 @@ export async function sendAdminOneSignalNotification(
   // 1. Resolve configuration from environment
   const appId = config?.appId || process.env.ONESIGNAL_APP_ID || DEFAULT_APP_ID;
   const apiKey = config?.apiKey || process.env.ONESIGNAL_REST_API_KEY || process.env.ONESIGNAL_API_KEY;
-  const adminPlayerId = process.env.ONESIGNAL_ADMIN_PLAYER_ID || DEFAULT_ADMIN_PLAYER_ID;
 
   if (!apiKey) {
     console.warn('[OneSignal] Note: ONESIGNAL_REST_API_KEY is not defined in server environment. Skipping push dispatch.');
@@ -458,21 +423,26 @@ export async function sendAdminOneSignalNotification(
   // 3. Build notification content
   const { title, body, deepLink } = buildNotificationContent(eventData);
 
-  // 4. Resolve Target Admin Device Subscriptions
-  // If the admin opened the admin panel on a phone/browser, its subscription is registered in activeAdminSubscriptions.
-  const dynamicAdminSubs = getActiveAdminSubscriptions();
-  const knownAdminSubs = await resolveAdminSubscriptions(appId, apiKey, adminPlayerId);
-  const combinedAdminSubs = Array.from(new Set([...dynamicAdminSubs, ...knownAdminSubs])).filter(Boolean);
+  // 4. Resolve Target Admin Device Subscriptions (STRICTLY APPROVED ACTIVE ADMIN DEVICES ONLY)
+  const approvedDynamicSubs = getApprovedAdminOneSignalIds();
+  const combinedAdminSubs = Array.from(new Set(approvedDynamicSubs)).filter(Boolean);
+
+  if (combinedAdminSubs.length === 0) {
+    return {
+      success: false,
+      errors: ['No approved active OneSignal admin device subscriptions bound to an authenticated admin session.']
+    };
+  }
 
   // 5. Construct payload for OneSignal REST API
-  // STRICT ADMIN ROUTING: Target ONLY the phone/device where the Admin Panel is open,
-  // or devices tagged with role='admin'. Clients/subscribers are NEVER targeted!
+  // STRICT ADMIN ROUTING: Target ONLY explicitly approved active admin subscriptions.
   const commonNotificationData = {
-    event: 'new_inquiry', // Unified real-time event identifier
+    event: 'new_inquiry',
     action: 'new_inquiry',
     type: 'new_inquiry',
     inquiryType: eventData.eventType,
     eventType: eventData.eventType,
+    eventId: eventData.eventId || referenceId || '',
     isIncomingSubmission: true,
     clientId: eventData.clientId || '',
     clientName: eventData.clientName,
@@ -494,7 +464,6 @@ export async function sendAdminOneSignalNotification(
     details: eventData.details || eventData.message || '',
     referenceId: referenceId || '',
     timestamp: eventData.timestamp || new Date().toISOString(),
-    adminPlayerId: adminPlayerId,
     deepLink: deepLink
   };
 
@@ -532,7 +501,6 @@ export async function sendAdminOneSignalNotification(
     };
 
     let result = await trySend(primaryAuth);
-    // If rejected with 401/403 or Access denied, try alternative scheme
     if (!result.ok && (result.status === 401 || result.status === 403)) {
       const retryResult = await trySend(secondaryAuth);
       if (retryResult.ok) {
@@ -542,54 +510,18 @@ export async function sendAdminOneSignalNotification(
 
     const ok = result.ok;
     const json = result.json;
-    console.log(`[OneSignal] ${label}: ${ok ? 'sent' : 'not delivered'} (HTTP ${result.status})${ok ? '' : ' ' + JSON.stringify(json?.errors || json)}`);
+    console.log(`[OneSignal] ${label}: ${ok ? 'sent' : 'not delivered'} (HTTP ${result.status})`);
     return { ok, json };
   };
 
   let finalResult: OneSignalNotificationResponse = { success: false };
-  const adminEmails = getAdminEmails();
   const errors: string[] = [];
 
-  // Robust Admin-only delivery: tries most specific routes down to tags and player IDs
-  const routes: { label: string; targeting: Record<string, any>; skip?: boolean }[] = [
-    {
-      label: 'registered admin devices',
-      targeting: { include_subscription_ids: combinedAdminSubs },
-      skip: combinedAdminSubs.length === 0
-    },
-    {
-      label: 'admin player IDs',
-      targeting: { include_player_ids: Array.from(new Set([adminPlayerId, ...combinedAdminSubs])).filter(Boolean) }
-    },
-    {
-      label: 'admin accounts (external_id push)',
-      targeting: { include_aliases: { external_id: adminEmails }, target_channel: 'push' }
-    },
-    {
-      label: 'admin accounts (external_id)',
-      targeting: { include_aliases: { external_id: adminEmails } }
-    },
-    {
-      label: 'tag role=admin',
-      targeting: { filters: [{ field: 'tag', key: 'role', relation: '=', value: 'admin' }] }
-    },
-    {
-      label: 'tag is_active_admin',
-      targeting: { filters: [{ field: 'tag', key: 'is_active_admin', relation: '=', value: 'true' }] }
-    }
-  ];
-
-  for (const route of routes) {
-    if (route.skip) continue;
-    const { ok, json } = await post(route.label, route.targeting);
-    if (ok) {
-      finalResult = { success: true, id: json.id, recipients: json.recipients, data: json };
-      break;
-    }
-    errors.push(`${route.label}: ${JSON.stringify(json?.errors || json)}`);
-  }
-
-  if (!finalResult.success) {
+  const { ok, json } = await post('approved admin devices', { include_subscription_ids: combinedAdminSubs });
+  if (ok) {
+    finalResult = { success: true, id: json.id, recipients: json.recipients, data: json };
+  } else {
+    errors.push(`approved admin devices: ${JSON.stringify(json?.errors || json)}`);
     finalResult = { success: false, errors };
   }
 

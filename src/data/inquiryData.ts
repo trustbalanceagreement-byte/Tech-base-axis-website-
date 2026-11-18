@@ -1,5 +1,6 @@
 import { db, collection, doc, setDoc, deleteDoc, onSnapshot } from '../lib/firebase';
 import { ClientInquiry } from '../types';
+import { getAdminAuthHeaders } from '../utils/adminPush';
 
 // ---------------------------------------------------------------------------
 // Client inquiries (appointments, quotes, enquiries, package bookings) live in
@@ -43,9 +44,14 @@ export function recordDeletedInquiryId(id: string): void {
 
 async function api(method: string, url: string, body?: any): Promise<any | null> {
   try {
+    const headers: Record<string, string> = {
+      ...getAdminAuthHeaders(),
+      ...(body ? { 'Content-Type': 'application/json' } : {})
+    };
     const r = await fetch(url, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      credentials: 'include',
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store'
     });

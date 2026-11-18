@@ -49,9 +49,11 @@ export async function processVerifyPayment(reqBody: any, deps: VerifyPaymentDeps
       const resolvedPaymentId = razorpay_payment_id || paymentId;
       const resolvedOrderId = razorpay_order_id || orderId;
       const numericAmount = Number(amount) || 0;
+      const planCategory = reqBody?.planCategory;
 
       const result = await sendAdminOneSignalNotification({
         eventType: 'payment_success',
+        planCategory,
         clientName: clientName || 'Valued Client',
         email: email || '',
         phone: phone || '',
@@ -60,6 +62,7 @@ export async function processVerifyPayment(reqBody: any, deps: VerifyPaymentDeps
         orderId: resolvedOrderId,
         packageName: packageName || 'Service Package',
         projectId: projectId || packageName || 'Razorpay Gateway',
+        idempotencyKey: `payment:${resolvedPaymentId || resolvedOrderId}`,
         timestamp: new Date().toISOString()
       });
 
@@ -94,6 +97,7 @@ export async function processVerifyPayment(reqBody: any, deps: VerifyPaymentDeps
 
     const result = await sendAdminOneSignalNotification({
       eventType: 'payment_success',
+      planCategory: reqBody?.planCategory,
       clientName: clientName || 'Valued Client',
       email: email || '',
       phone: phone || '',
@@ -102,6 +106,7 @@ export async function processVerifyPayment(reqBody: any, deps: VerifyPaymentDeps
       orderId: orderId || `ord_${Date.now()}`,
       packageName: packageName || 'Service Package',
       projectId: projectId || packageName || 'Package Architecture',
+      idempotencyKey: `payment:${paymentId}`,
       timestamp: new Date().toISOString()
     });
 

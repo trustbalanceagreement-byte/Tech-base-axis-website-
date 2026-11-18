@@ -3,12 +3,34 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import { 
-  sendAdminOneSignalNotification, 
-  sendOneSignalPushNotification, 
   registerAdminSubscription,
+  unregisterAdminSubscription,
   getRecentNotifications,
   type AdminNotificationEvent 
 } from "./server/onesignalService.ts";
+import {
+  dispatchAdminNotification,
+  getNotificationDeliveryStatusList,
+  getSafeNotificationHealth
+} from "./server/notificationOrchestrator.ts";
+import {
+  buildAdminCookieHeader,
+  checkRateLimit,
+  computeCsrfToken,
+  createAdminSession,
+  getClientIp,
+  recordAuditLog,
+  revokeSessionId,
+  verifyAdminCredentials,
+  verifyAdminRequest,
+  verifyFirebaseAdminIdToken
+} from "./server/adminSecurity.ts";
+import {
+  getVapidPublicKey,
+  listAdminDevicesSanitized,
+  registerAuthorizedAdminDevice,
+  revokeAdminDevice
+} from "./server/webPushService.ts";
 import { processVerifyPayment } from "./server/verifyPayment.ts";
 import { generateSitemapXml } from "./server/sitemapService.ts";
 import { 
@@ -61,12 +83,19 @@ const activityFilePath = path.join(dataDir, "user_activity.json");
 // Static route for uploaded media
 app.use("/uploads", express.static(uploadsDir));
 
-// GET /api/inquiries - List client inquiries and active plans
+// GET /api/inquiries - Scoped user plans (?plans=email) or admin-only full inquiries list
 app.get("/api/inquiries", (req, res) => {
   try {
-    const inquiries = getInquiriesList();
     res.setHeader("Cache-Control", "no-store");
     const planEmail = String(req.query?.plans || '').trim().toLowerCase();
+    if (!planEmail) {
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      if (!auth.ok) {
+        return res.status(auth.status).json({ error: auth.error, inquiries: [], plans: [] });
+      }
+    }
+
+    const inquiries = getInquiriesList();
     const mappedPlans = inquiries
       .filter((i: any) => i.planCategory || i.planDecision)
       .filter((i: any) => !planEmail || String(i.email || '').trim().toLowerCase() === planEmail)
@@ -87,7 +116,7 @@ app.get("/api/inquiries", (req, res) => {
       }));
 
     if (planEmail) {
-      return res.status(200).json({ success: true, plans: mappedPlans, inquiries });
+      return res.status(200).json({ success: true, plans: mappedPlans });
     }
     res.status(200).json({ success: true, inquiries, plans: mappedPlans });
   } catch (err: any) {
@@ -111,8 +140,12 @@ app.post("/api/inquiries", (req, res) => {
   }
 });
 
-// PUT /api/inquiries - Update inquiry status or notes
+// PUT /api/inquiries - Update inquiry status or notes (Admin only)
 app.put("/api/inquiries", (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error });
+  }
   try {
     const { id, patch } = req.body || {};
     if (!id) {
@@ -126,8 +159,12 @@ app.put("/api/inquiries", (req, res) => {
   }
 });
 
-// DELETE /api/inquiries - Remove an inquiry
+// DELETE /api/inquiries - Remove an inquiry (Admin only)
 app.delete("/api/inquiries", (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error });
+  }
   try {
     const id = (req.query.id || req.body?.id || "").toString();
     if (!id) {
@@ -443,27 +480,170 @@ Sitemap: ${baseUrl}/sitemap.xml
 app.get("/api/health", (_req, res) => {
   res.status(200).json({ 
     status: "ok", 
-    timestamp: new Date().toISOString(),
-    onesignalConfigured: Boolean(process.env.ONESIGNAL_REST_API_KEY || process.env.ONESIGNAL_API_KEY)
+    ...getSafeNotificationHealth()
   });
 });
 
-// Diagnostic check (Safe: never prints key)
+// Diagnostic check (Safe: never prints secrets or tokens)
 app.get("/api/notification-status", (_req, res) => {
-  const hasKey = Boolean(process.env.ONESIGNAL_REST_API_KEY || process.env.ONESIGNAL_API_KEY);
-  const appId = process.env.ONESIGNAL_APP_ID ? `${process.env.ONESIGNAL_APP_ID.slice(0, 8)}...` : "default";
-  const targetId = process.env.ONESIGNAL_ADMIN_PLAYER_ID || "99a86c9f-366e-4625-9506-5af191a0297d";
+  res.setHeader("Cache-Control", "no-store");
+  res.status(200).json(getSafeNotificationHealth());
+});
 
-  res.status(200).json({
-    onesignalReady: hasKey,
-    appIdPreview: appId,
-    targetAdminPlayerId: targetId,
-    timestamp: new Date().toISOString()
+// Admin Session Authentication & CSRF Token Endpoints
+app.get("/api/admin/session", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) {
+    return res.status(auth.status).json({ authenticated: false, error: auth.error });
+  }
+  return res.status(200).json({
+    authenticated: true,
+    email: auth.session.email,
+    deviceId: auth.session.deviceId,
+    csrfToken: computeCsrfToken(auth.session.sid),
+    expiresAt: auth.session.exp
   });
 });
 
-// GET /api/notifications/recent - List recent live notifications for Admin Dashboard
-app.get("/api/notifications/recent", (_req, res) => {
+app.post("/api/admin/session", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const ip = getClientIp(req);
+  const limit = checkRateLimit(`admin_login:${ip}`, 15, 15 * 60 * 1000);
+  if (!limit.allowed) {
+    res.setHeader("Retry-After", String(limit.retryAfterSec));
+    return res.status(429).json({ error: "Too many authentication attempts. Try again later." });
+  }
+
+  try {
+    const { email, password, firebaseIdToken, deviceId } = req.body || {};
+    let verifiedEmail: string | undefined;
+
+    if (firebaseIdToken) {
+      const fb = await verifyFirebaseAdminIdToken(firebaseIdToken);
+      if (fb.ok && fb.email) verifiedEmail = fb.email;
+    }
+
+    if (!verifiedEmail && email && password) {
+      const cred = await verifyAdminCredentials(email, password);
+      if (cred.ok && cred.email) {
+        verifiedEmail = cred.email;
+      } else {
+        recordAuditLog({
+          action: "admin_login",
+          actorEmail: String(email || "").toLowerCase(),
+          status: "denied",
+          detail: cred.error
+        });
+        return res.status(401).json({ error: cred.error || "Invalid administrator credentials." });
+      }
+    }
+
+    if (!verifiedEmail) {
+      return res.status(401).json({ error: "Valid administrator credentials or Firebase token required." });
+    }
+
+    const { token, csrfToken, session } = createAdminSession(verifiedEmail, deviceId);
+    res.setHeader("Set-Cookie", buildAdminCookieHeader(token, req, false));
+
+    recordAuditLog({
+      action: "admin_login",
+      actorEmail: session.email,
+      deviceId: session.deviceId,
+      status: "success"
+    });
+
+    return res.status(200).json({
+      authenticated: true,
+      email: session.email,
+      deviceId: session.deviceId,
+      csrfToken,
+      sessionToken: token,
+      expiresAt: session.exp
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Admin session error" });
+  }
+});
+
+app.post("/api/admin/logout", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  const { deviceId, endpoint, onesignalSubscriptionId } = req.body || {};
+  if (auth.ok) {
+    revokeSessionId(auth.session.sid, auth.session.exp);
+    revokeAdminDevice({
+      sessionId: auth.session.sid,
+      deviceId: deviceId || auth.session.deviceId,
+      endpoint,
+      onesignalSubscriptionId
+    });
+    if (onesignalSubscriptionId) unregisterAdminSubscription(onesignalSubscriptionId);
+    recordAuditLog({
+      action: "admin_logout",
+      actorEmail: auth.session.email,
+      deviceId: deviceId || auth.session.deviceId,
+      status: "success"
+    });
+  }
+  res.setHeader("Set-Cookie", buildAdminCookieHeader("", req, true));
+  return res.status(200).json({ success: true, loggedOut: true });
+});
+
+app.get("/api/admin/vapid-public-key", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  return res.status(200).json({ publicKey: getVapidPublicKey() });
+});
+
+app.get("/api/admin/devices", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  return res.status(200).json({ success: true, devices: listAdminDevicesSanitized() });
+});
+
+app.delete("/api/admin/devices", (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: true });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  const deviceId = String(req.query?.deviceId || req.body?.deviceId || "").trim();
+  if (!deviceId) return res.status(400).json({ error: "Missing deviceId" });
+  const revoked = revokeAdminDevice({ deviceId });
+  recordAuditLog({
+    action: "admin_device_removed",
+    actorEmail: auth.session.email,
+    deviceId,
+    status: "success"
+  });
+  return res.status(200).json({ success: true, revoked });
+});
+
+app.post("/api/admin/test-notification", async (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: true });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  try {
+    const result = await dispatchAdminNotification({
+      eventType: req.body?.eventType || "contact_enquiry",
+      clientName: req.body?.clientName || "TEST ALERT",
+      email: req.body?.email || auth.session.email,
+      subject: req.body?.subject || "Test notification from Admin panel",
+      message: req.body?.message || "Verified secure admin notification test across Telegram and authorized admin devices.",
+      idempotencyKey: `test:${Date.now()}`,
+      timestamp: new Date().toISOString()
+    });
+    return res.status(200).json(result);
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Test alert error" });
+  }
+});
+
+// GET /api/notifications/recent - Admin-authenticated ONLY (never exposes private customer info publicly)
+app.get("/api/notifications/recent", (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error, notifications: [] });
+  }
   try {
     const list = getRecentNotifications();
     res.setHeader("Cache-Control", "no-store");
@@ -473,64 +653,111 @@ app.get("/api/notifications/recent", (_req, res) => {
   }
 });
 
+// GET /api/notifications/status - Admin-authenticated delivery tracking ledger
+app.get("/api/notifications/status", (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error });
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.status(200).json({ success: true, events: getNotificationDeliveryStatusList() });
+});
 
-// POST /api/notify-booking (Kept for backwards compatibility)
+// POST /api/notify-booking (Legacy alias routed through unified validated orchestrator)
 app.post("/api/notify-booking", async (req, res) => {
+  const ip = getClientIp(req);
+  const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+  if (!limit.allowed) {
+    res.setHeader("Retry-After", String(limit.retryAfterSec));
+    return res.status(429).json({ error: "Too many requests" });
+  }
   try {
     const payload: AdminNotificationEvent = req.body;
     if (!payload?.clientName && !payload?.email) {
       return res.status(400).json({ error: "Missing required clientName or email" });
     }
-
-    try {
-      recordInquiryFromNotification(payload);
-    } catch (_) {}
-
-    const result = await sendOneSignalPushNotification(payload);
-    res.status(result.success ? 200 : 502).json(result);
+    const result = await dispatchAdminNotification({
+      ...payload,
+      eventType: payload.eventType || "inquiry_message"
+    });
+    res.status(200).json(result);
   } catch (error: any) {
     res.status(500).json({ error: error?.message || "Internal server error" });
   }
 });
 
-// POST /api/register-admin-device
-// Registers the exact active phone/device where the admin console is open
+// POST/DELETE /api/register-admin-device
+// Admin-authenticated + CSRF-protected device & push subscription registration/revocation
 app.post("/api/register-admin-device", (req, res) => {
-  const { subscriptionId } = req.body;
-  if (subscriptionId) {
-    registerAdminSubscription(subscriptionId);
-    return res.status(200).json({ success: true, registered: subscriptionId });
+  const auth = verifyAdminRequest(req, { requireCsrf: true });
+  if (!auth.ok) {
+    recordAuditLog({ action: "register_admin_device", status: "denied", detail: auth.error });
+    return res.status(auth.status).json({ error: auth.error });
   }
-  res.status(400).json({ error: "Missing subscriptionId" });
+  const { subscriptionId, pushSubscription, deviceId } = req.body || {};
+  if (!subscriptionId && !pushSubscription?.endpoint) {
+    return res.status(400).json({ error: "Missing pushSubscription or subscriptionId" });
+  }
+  const device = registerAuthorizedAdminDevice(auth.session, {
+    deviceId: deviceId || auth.session.deviceId,
+    pushSubscription: pushSubscription || null,
+    onesignalSubscriptionId: subscriptionId || null,
+    userAgent: String(req.headers?.["user-agent"] || "")
+  });
+  if (subscriptionId) registerAdminSubscription(subscriptionId);
+  recordAuditLog({
+    action: "register_admin_device",
+    actorEmail: auth.session.email,
+    deviceId: device.deviceId,
+    status: "success"
+  });
+  return res.status(200).json({
+    success: true,
+    deviceId: device.deviceId,
+    approved: device.approved,
+    active: device.active
+  });
+});
+
+app.delete("/api/register-admin-device", (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: true });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  const { subscriptionId, endpoint, deviceId } = req.body || {};
+  const revoked = revokeAdminDevice({
+    deviceId: deviceId || auth.session.deviceId,
+    sessionId: auth.session.sid,
+    endpoint,
+    onesignalSubscriptionId: subscriptionId
+  });
+  if (subscriptionId) unregisterAdminSubscription(subscriptionId);
+  recordAuditLog({
+    action: "revoke_admin_device",
+    actorEmail: auth.session.email,
+    deviceId: deviceId || auth.session.deviceId,
+    status: "success"
+  });
+  return res.status(200).json({ success: true, revoked });
 });
 
 // POST /api/notify-admin
-// Central server-side handler for all business events (package bookings, appointments, quotes, enquiries, payments)
+// Central server-side handler for all supported business events (rate-limited, validated, idempotent)
 app.post("/api/notify-admin", async (req, res) => {
+  const ip = getClientIp(req);
+  const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+  if (!limit.allowed) {
+    res.setHeader("Retry-After", String(limit.retryAfterSec));
+    return res.status(429).json({ error: "Too many notification requests. Please wait." });
+  }
   try {
-    const eventData: AdminNotificationEvent = req.body;
-    if (!eventData) {
+    const eventData = req.body;
+    if (!eventData || typeof eventData !== "object") {
       return res.status(400).json({ error: "Missing notification payload" });
     }
-
-    // Friendly fallbacks so client information is always available
-    const normalizedEvent: AdminNotificationEvent = {
-      ...eventData,
-      clientName: eventData.clientName || (eventData.email ? eventData.email.split('@')[0] : 'Client'),
-      email: eventData.email || eventData.clientEmail || ''
-    };
-
-    // Auto-record inquiry in persistent store so it is NEVER lost
-    try {
-      recordInquiryFromNotification(normalizedEvent);
-    } catch (saveErr) {
-      console.warn('[Inquiries] Error auto-recording from notification:', saveErr);
-    }
-
-    const result = await sendAdminOneSignalNotification(normalizedEvent);
-    res.status(result.success ? 200 : 200).json(result);
+    const result = await dispatchAdminNotification(eventData);
+    res.status(200).json(result);
   } catch (error: any) {
-    res.status(500).json({ error: error?.message || "Internal server error" });
+    const isValidation = /Unsupported|requires|must be/i.test(error?.message || "");
+    res.status(isValidation ? 400 : 500).json({ error: error?.message || "Internal server error" });
   }
 });
 
@@ -550,7 +777,10 @@ app.post("/api/create-order", async (req, res) => {
 // STEP 3: Backend Verify Payment Signature (Razorpay & Webhooks)
 // Only triggers notification AFTER successful backend validation (idempotent)
 app.post("/api/verify-payment", async (req, res) => {
-  const result = await processVerifyPayment(req.body, { sendAdminOneSignalNotification, handleVerifyRazorpaySignature });
+  const result = await processVerifyPayment(req.body, {
+    sendAdminOneSignalNotification: dispatchAdminNotification,
+    handleVerifyRazorpaySignature
+  });
   return res.status(result.status).json(result.body);
 });
 

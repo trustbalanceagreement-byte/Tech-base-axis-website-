@@ -314,7 +314,7 @@ export async function recordUserActivityEvent(payload: {
       const blob = new Blob([JSON.stringify(bodyData)], { type: 'application/json' });
       navigator.sendBeacon('/api/activity/event', blob);
     } else {
-      fetch('/api/activity/event', {
+      await fetch('/api/activity/event', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(bodyData),

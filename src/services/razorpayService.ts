@@ -25,6 +25,7 @@ export interface RazorpayVerifyResponse {
   amount?: number;
   message?: string;
   error?: string;
+  notification?: any;
 }
 
 export interface RazorpayCheckoutOptions {
@@ -62,6 +63,7 @@ export interface LaunchCheckoutConfig {
   email?: string;
   phone?: string;
   packageName?: string;
+  planCategory?: 'subscription' | 'maintenance';
   description?: string;
   notes?: Record<string, any>;
   onSuccess: (data: {
@@ -210,6 +212,7 @@ export async function verifyRazorpayPayment(payload: {
   email?: string;
   phone?: string;
   packageName?: string;
+  planCategory?: 'subscription' | 'maintenance';
 }): Promise<RazorpayVerifyResponse> {
   // If order_id & signature exist, try server verification
   if (payload.razorpay_signature && payload.razorpay_order_id) {
@@ -320,7 +323,8 @@ export async function launchRazorpayCheckout(config: LaunchCheckoutConfig): Prom
           clientName: config.clientName,
           email: config.email,
           phone: config.phone,
-          packageName: config.packageName
+          packageName: config.packageName,
+          planCategory: config.planCategory
         });
 
         config.onSuccess({

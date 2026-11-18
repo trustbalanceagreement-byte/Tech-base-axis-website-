@@ -80,30 +80,38 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
     const updated = [newItem, ...testimonialsList];
     setTestimonialsList(updated);
 
-    // Alert the admin's device about the new review (admin only)
+    let savedOk = false;
+    try {
+      const saved = localStorage.getItem('techbase_client_reviews');
+      const prevCustom = saved ? JSON.parse(saved) : [];
+      localStorage.setItem('techbase_client_reviews', JSON.stringify([newItem, ...prevCustom]));
+      savedOk = true;
+    } catch (e) {
+      console.error('Failed to save review to storage', e);
+    }
+
+    if (!savedOk) return;
+
+    // Alert the admin's device + Telegram about the new review (admin only)
+    const reviewId = `rev-${newItem.tempId}`;
     try {
       fetch('/api/notify-admin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           eventType: 'review_submitted',
+          eventId: reviewId,
           clientName: data.name,
+          clientEmail: user?.email || '',
+          email: user?.email || '',
           reviewerRole: data.role,
           rating: data.rating,
           reviewText: data.testimonial,
-          idempotencyKey: `review:${newItem.tempId}`,
+          idempotencyKey: `review:${reviewId}`,
           timestamp: new Date().toISOString()
         })
       }).catch(() => {});
     } catch (_) {}
-
-    try {
-      const saved = localStorage.getItem('techbase_client_reviews');
-      const prevCustom = saved ? JSON.parse(saved) : [];
-      localStorage.setItem('techbase_client_reviews', JSON.stringify([newItem, ...prevCustom]));
-    } catch (e) {
-      console.error('Failed to save review to storage', e);
-    }
   };
   return (
     <div className="space-y-12 sm:space-y-16 pb-20 text-neutral-100">
