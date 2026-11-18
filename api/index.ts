@@ -1,0 +1,571 @@
+// Unified Vercel Serverless API Router (/api/index.ts)
+// Consolidates all /api/* routes into a single Vercel Serverless Function (1 function total,
+// well below Vercel Hobby's 12-function limit) and shares warm container state across endpoints.
+import {
+  buildAdminCookieHeader,
+  checkRateLimit,
+  computeCsrfToken,
+  createAdminSession,
+  getClientIp,
+  recordAuditLog,
+  revokeSessionId,
+  verifyAdminCredentials,
+  verifyAdminRequest,
+  verifyFirebaseAdminIdToken
+} from '../server/adminSecurity.js';
+import {
+  dispatchAdminNotification,
+  ensureOrchestratorHydrated,
+  getNotificationDeliveryStatusList,
+  getSafeNotificationHealth
+} from '../server/notificationOrchestrator.js';
+import {
+  getRecentNotifications,
+  registerAdminSubscription,
+  unregisterAdminSubscription
+} from '../server/onesignalService.js';
+import {
+  getVapidPublicKey,
+  listAdminDevicesSanitized,
+  registerAuthorizedAdminDevice,
+  revokeAdminDevice
+} from '../server/webPushService.js';
+import {
+  handleCreateRazorpayOrder,
+  handleVerifyRazorpaySignature
+} from '../server/razorpayHelper.js';
+import { processVerifyPayment } from '../server/verifyPayment.js';
+import {
+  SUPABASE_BUCKET_NAME,
+  getPackagesEnvelopeFromSupabase,
+  getPackagesFromSupabase,
+  getProjectsFromSupabase,
+  supabaseServerClient,
+  syncPackagesEnvelopeToSupabase,
+  syncPackagesToSupabase,
+  syncProjectsToSupabase
+} from '../server/supabaseHelper.js';
+import {
+  deleteActivityUser,
+  getActivityDashboard,
+  getPackagesEnvelope,
+  getPackagesList,
+  getProjectsList,
+  recordActivityEvent,
+  savePackagesEnvelope,
+  savePackagesList,
+  saveProjectsList
+} from '../server/activityHelper.js';
+
+function parseBody(req: any): any {
+  const b = req?.body;
+  if (!b) return {};
+  if (typeof b === 'string') {
+    try {
+      return JSON.parse(b);
+    } catch {
+      return {};
+    }
+  }
+  return b;
+}
+
+function getQueryParam(req: any, key: string): string {
+  const fromQuery = req?.query?.[key];
+  if (fromQuery !== undefined && fromQuery !== null) {
+    return Array.isArray(fromQuery) ? String(fromQuery[0] || '') : String(fromQuery);
+  }
+  try {
+    const u = new URL(String(req?.url || '/'), 'http://localhost');
+    return u.searchParams.get(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function resolveApiSubpath(req: any): string {
+  const qPath = req?.query?.__path;
+  if (qPath !== undefined && qPath !== null && String(qPath).trim() !== '') {
+    const raw = Array.isArray(qPath) ? qPath.join('/') : String(qPath);
+    const cleaned = '/' + raw.replace(/^\/+/, '').replace(/\/+$/, '');
+    return cleaned === '/' ? '/' : cleaned;
+  }
+  const rawUrl = String(req?.url || '/');
+  const pathname = rawUrl.split('?')[0] || '/';
+  const stripped = pathname.replace(/^\/api(?=\/|$)/, '').replace(/\/+$/, '');
+  return stripped || '/';
+}
+
+const INQUIRY_FOLDER = 'inquiries';
+const safeId = (id: unknown) => String(id || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+const inquiryPathFor = (id: string) => `${INQUIRY_FOLDER}/${id}.json`;
+
+async function readInquiryOne(id: string): Promise<any | null> {
+  const { data, error } = await supabaseServerClient.storage.from(SUPABASE_BUCKET_NAME).download(inquiryPathFor(id));
+  if (error || !data) return null;
+  try {
+    return JSON.parse(await data.text());
+  } catch {
+    return null;
+  }
+}
+
+async function writeInquiryOne(id: string, value: any): Promise<void> {
+  const body = new Blob([JSON.stringify(value)], { type: 'application/json' });
+  const { error } = await supabaseServerClient.storage
+    .from(SUPABASE_BUCKET_NAME)
+    .upload(inquiryPathFor(id), body, { contentType: 'application/json', cacheControl: '0', upsert: true });
+  if (error) throw new Error(error.message);
+}
+
+export default async function handler(req: any, res: any) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', 'application/json');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+
+  try {
+    await ensureOrchestratorHydrated();
+  } catch (_) {}
+
+  const subpath = resolveApiSubpath(req);
+
+  try {
+    // 1. Health & safe notification status
+    if (subpath === '/health') {
+      return res.status(200).json({
+        status: 'ok',
+        ...getSafeNotificationHealth(),
+        host: 'vercel'
+      });
+    }
+
+    if (subpath === '/notification-status') {
+      return res.status(200).json({
+        ...getSafeNotificationHealth(),
+        host: 'vercel'
+      });
+    }
+
+    // 2. Notification dispatch endpoints (rate-limited, validated, idempotent)
+    if (subpath === '/notify-admin') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const ip = getClientIp(req);
+      const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSec));
+        return res.status(429).json({ error: 'Too many notification requests. Please wait.' });
+      }
+      try {
+        const eventData = parseBody(req);
+        if (!eventData || typeof eventData !== 'object' || Array.isArray(eventData)) {
+          return res.status(400).json({ error: 'Missing notification payload' });
+        }
+        const result = await dispatchAdminNotification(eventData);
+        return res.status(200).json(result);
+      } catch (error: any) {
+        const isValidation = /Unsupported|requires|must be/i.test(error?.message || '');
+        return res.status(isValidation ? 400 : 500).json({ error: error?.message || 'Internal server error' });
+      }
+    }
+
+    if (subpath === '/notify-booking') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const ip = getClientIp(req);
+      const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSec));
+        return res.status(429).json({ error: 'Too many requests' });
+      }
+      const payload = parseBody(req);
+      if (!payload?.clientName && !payload?.email) {
+        return res.status(400).json({ error: 'Missing required clientName or email' });
+      }
+      const result = await dispatchAdminNotification({
+        ...payload,
+        eventType: payload.eventType || 'inquiry_message'
+      });
+      return res.status(200).json(result);
+    }
+
+    // 3. Payment order & verification
+    if (subpath === '/create-order') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const result = await handleCreateRazorpayOrder(parseBody(req));
+      if (!result.success) return res.status(result.statusCode).json({ error: result.error });
+      return res.status(result.statusCode).json(result.data);
+    }
+
+    if (subpath === '/verify-payment') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const result = await processVerifyPayment(parseBody(req), {
+        sendAdminOneSignalNotification: dispatchAdminNotification,
+        handleVerifyRazorpaySignature
+      });
+      return res.status(result.status).json(result.body);
+    }
+
+    // 4. Inquiries (Supabase cloud persistent store)
+    if (subpath === '/inquiries') {
+      if (req.method === 'POST') {
+        const inq = parseBody(req);
+        const id = safeId(inq?.id);
+        if (!id || typeof inq?.clientName !== 'string') return res.status(400).json({ error: 'Invalid inquiry' });
+        await writeInquiryOne(id, { ...inq, id: inq.id, cloudSavedAt: new Date().toISOString() });
+        return res.status(200).json({ success: true, id });
+      }
+
+      if (req.method === 'PUT') {
+        const auth = verifyAdminRequest(req, { requireCsrf: false });
+        if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+        const body = parseBody(req);
+        const id = safeId(body.id);
+        if (!id) return res.status(400).json({ error: 'Missing id' });
+        const existing = (await readInquiryOne(id)) || { id: body.id };
+        await writeInquiryOne(id, { ...existing, ...(body.patch || {}), id: body.id });
+        return res.status(200).json({ success: true });
+      }
+
+      if (req.method === 'DELETE') {
+        const auth = verifyAdminRequest(req, { requireCsrf: false });
+        if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+        const id = safeId(getQueryParam(req, 'id'));
+        if (!id) return res.status(400).json({ error: 'Missing id' });
+        await supabaseServerClient.storage.from(SUPABASE_BUCKET_NAME).remove([inquiryPathFor(id)]);
+        return res.status(200).json({ success: true });
+      }
+
+      if (req.method === 'GET') {
+        const planEmail = getQueryParam(req, 'plans').trim().toLowerCase();
+        if (!planEmail) {
+          const auth = verifyAdminRequest(req, { requireCsrf: false });
+          if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error, inquiries: [] });
+        }
+        const { data: files, error } = await supabaseServerClient.storage
+          .from(SUPABASE_BUCKET_NAME)
+          .list(INQUIRY_FOLDER, { limit: 300, sortBy: { column: 'created_at', order: 'desc' } });
+        if (error) return res.status(500).json({ error: error.message });
+        const names = (files || []).filter((f: any) => f.name.endsWith('.json')).slice(0, 300);
+        const items = await Promise.all(names.map((f: any) => readInquiryOne(f.name.replace(/\.json$/, ''))));
+        const all = items.filter(Boolean);
+
+        if (planEmail) {
+          const mine = all
+            .filter((i: any) => i.planCategory && String(i.email || '').trim().toLowerCase() === planEmail)
+            .map((i: any) => ({
+              id: i.id,
+              clientName: i.clientName,
+              email: i.email,
+              phone: i.phone,
+              totalPrice: i.totalPrice,
+              status: i.status,
+              selectedPackage: i.selectedPackage,
+              projectType: i.projectType,
+              planCategory: i.planCategory,
+              planTerm: i.planTerm,
+              planDecision: i.planDecision,
+              planStartAt: i.planStartAt,
+              planEndAt: i.planEndAt
+            }));
+          return res.status(200).json({ success: true, plans: mine });
+        }
+        return res.status(200).json({ success: true, inquiries: all });
+      }
+
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
+    // 5. Admin Authentication & Session Management
+    if (subpath === '/admin/session') {
+      if (req.method === 'GET') {
+        const auth = verifyAdminRequest(req, { requireCsrf: false });
+        if (!auth.ok || !auth.session) {
+          return res.status(auth.status || 401).json({ authenticated: false, error: auth.error });
+        }
+        return res.status(200).json({
+          authenticated: true,
+          email: auth.session.email,
+          deviceId: auth.session.deviceId,
+          csrfToken: computeCsrfToken(auth.session.sid),
+          expiresAt: auth.session.exp
+        });
+      }
+
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+      const ip = getClientIp(req);
+      const limit = checkRateLimit(`admin_login:${ip}`, 15, 15 * 60 * 1000);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSec));
+        return res.status(429).json({ error: 'Too many authentication attempts. Try again later.' });
+      }
+
+      const body = parseBody(req);
+      const { email, password, firebaseIdToken, deviceId } = body;
+
+      let verifiedEmail: string | undefined;
+      if (firebaseIdToken) {
+        const fb = await verifyFirebaseAdminIdToken(firebaseIdToken);
+        if (fb.ok && fb.email) verifiedEmail = fb.email;
+      }
+
+      if (!verifiedEmail && email && password) {
+        const cred = await verifyAdminCredentials(email, password);
+        if (cred.ok && cred.email) {
+          verifiedEmail = cred.email;
+        } else {
+          recordAuditLog({
+            action: 'admin_login',
+            actorEmail: String(email || '').toLowerCase(),
+            status: 'denied',
+            detail: cred.error
+          });
+          return res.status(401).json({ error: cred.error || 'Invalid administrator credentials.' });
+        }
+      }
+
+      if (!verifiedEmail) {
+        return res.status(401).json({ error: 'Valid administrator credentials or Firebase token required.' });
+      }
+
+      const { token, csrfToken, session } = createAdminSession(verifiedEmail, deviceId);
+      res.setHeader('Set-Cookie', buildAdminCookieHeader(token, req, false));
+      recordAuditLog({
+        action: 'admin_login',
+        actorEmail: session.email,
+        deviceId: session.deviceId,
+        status: 'success'
+      });
+
+      return res.status(200).json({
+        authenticated: true,
+        email: session.email,
+        deviceId: session.deviceId,
+        csrfToken,
+        sessionToken: token,
+        expiresAt: session.exp
+      });
+    }
+
+    if (subpath === '/admin/logout') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      const body = parseBody(req);
+      if (auth.ok && auth.session) {
+        revokeSessionId(auth.session.sid, auth.session.exp);
+        revokeAdminDevice({
+          sessionId: auth.session.sid,
+          deviceId: body?.deviceId || auth.session.deviceId,
+          endpoint: body?.endpoint,
+          onesignalSubscriptionId: body?.onesignalSubscriptionId
+        });
+        if (body?.onesignalSubscriptionId) {
+          unregisterAdminSubscription(body.onesignalSubscriptionId);
+        }
+        recordAuditLog({
+          action: 'admin_logout',
+          actorEmail: auth.session.email,
+          deviceId: body?.deviceId || auth.session.deviceId,
+          status: 'success'
+        });
+      }
+      res.setHeader('Set-Cookie', buildAdminCookieHeader('', req, true));
+      return res.status(200).json({ success: true, loggedOut: true });
+    }
+
+    if (subpath === '/admin/vapid-public-key') {
+      if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+      return res.status(200).json({ publicKey: getVapidPublicKey() });
+    }
+
+    if (subpath === '/admin/devices') {
+      if (req.method === 'GET') {
+        const auth = verifyAdminRequest(req, { requireCsrf: false });
+        if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+        return res.status(200).json({ success: true, devices: listAdminDevicesSanitized() });
+      }
+      if (req.method === 'DELETE') {
+        const auth = verifyAdminRequest(req, { requireCsrf: true });
+        if (!auth.ok || !auth.session) return res.status(auth.status || 401).json({ error: auth.error });
+        const body = parseBody(req);
+        const deviceId = (getQueryParam(req, 'deviceId') || String(body?.deviceId || '')).trim();
+        if (!deviceId) return res.status(400).json({ error: 'Missing deviceId' });
+        const revoked = revokeAdminDevice({ deviceId });
+        recordAuditLog({
+          action: 'admin_device_removed',
+          actorEmail: auth.session.email,
+          deviceId,
+          status: 'success'
+        });
+        return res.status(200).json({ success: true, revoked });
+      }
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
+    if (subpath === '/admin/test-notification') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const auth = verifyAdminRequest(req, { requireCsrf: true });
+      if (!auth.ok || !auth.session) return res.status(auth.status || 401).json({ error: auth.error });
+      const body = parseBody(req);
+      const result = await dispatchAdminNotification({
+        eventType: body?.eventType || 'contact_enquiry',
+        clientName: body?.clientName || 'TEST ALERT',
+        email: body?.email || auth.session.email,
+        subject: body?.subject || 'Test notification from Admin panel',
+        message: body?.message || 'Verified secure admin notification test across Telegram and authorized admin devices.',
+        idempotencyKey: `test:${Date.now()}`,
+        timestamp: new Date().toISOString()
+      });
+      return res.status(200).json(result);
+    }
+
+    if (subpath === '/register-admin-device') {
+      if (req.method === 'POST') {
+        const auth = verifyAdminRequest(req, { requireCsrf: true });
+        if (!auth.ok || !auth.session) {
+          recordAuditLog({ action: 'register_admin_device', status: 'denied', detail: auth.error });
+          return res.status(auth.status || 401).json({ error: auth.error });
+        }
+        const body = parseBody(req);
+        const { subscriptionId, pushSubscription, deviceId } = body;
+        if (!subscriptionId && !pushSubscription?.endpoint) {
+          return res.status(400).json({ error: 'Missing pushSubscription or subscriptionId' });
+        }
+        const device = registerAuthorizedAdminDevice(auth.session, {
+          deviceId: deviceId || auth.session.deviceId,
+          pushSubscription: pushSubscription || null,
+          onesignalSubscriptionId: subscriptionId || null,
+          userAgent: String(req.headers?.['user-agent'] || '')
+        });
+        if (subscriptionId) registerAdminSubscription(subscriptionId);
+        recordAuditLog({
+          action: 'register_admin_device',
+          actorEmail: auth.session.email,
+          deviceId: device.deviceId,
+          status: 'success'
+        });
+        return res.status(200).json({
+          success: true,
+          deviceId: device.deviceId,
+          approved: device.approved,
+          active: device.active
+        });
+      }
+      if (req.method === 'DELETE') {
+        const auth = verifyAdminRequest(req, { requireCsrf: true });
+        if (!auth.ok || !auth.session) return res.status(auth.status || 401).json({ error: auth.error });
+        const body = parseBody(req);
+        const revoked = revokeAdminDevice({
+          deviceId: body?.deviceId || auth.session.deviceId,
+          sessionId: auth.session.sid,
+          endpoint: body?.endpoint,
+          onesignalSubscriptionId: body?.subscriptionId
+        });
+        if (body?.subscriptionId) unregisterAdminSubscription(body.subscriptionId);
+        recordAuditLog({
+          action: 'revoke_admin_device',
+          actorEmail: auth.session.email,
+          deviceId: body?.deviceId || auth.session.deviceId,
+          status: 'success'
+        });
+        return res.status(200).json({ success: true, revoked });
+      }
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
+    // 6. Admin Notification Feeds & Status (Authenticated Admin Only)
+    if (subpath === '/notifications/recent') {
+      if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error, notifications: [] });
+      return res.status(200).json({ success: true, notifications: getRecentNotifications() });
+    }
+
+    if (subpath === '/notifications/status') {
+      if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+      return res.status(200).json({ success: true, events: getNotificationDeliveryStatusList() });
+    }
+
+    // 7. Projects, Packages & Activity cloud bridges for custom domain compatibility
+    if (subpath === '/projects') {
+      if (req.method === 'GET') {
+        const cloud = await getProjectsFromSupabase();
+        return res.status(200).json(cloud || getProjectsList());
+      }
+      if (req.method === 'POST') {
+        const projects = parseBody(req);
+        if (!Array.isArray(projects)) return res.status(400).json({ error: 'Expected array' });
+        saveProjectsList(projects);
+        const cloudSynced = await syncProjectsToSupabase(projects);
+        return res.status(200).json({ success: true, count: projects.length, cloudSynced });
+      }
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
+    if (subpath === '/packages-v2') {
+      if (req.method === 'GET') {
+        const cloud = await getPackagesEnvelopeFromSupabase();
+        const env = cloud || getPackagesEnvelope();
+        if (env && env.packages) await syncPackagesToSupabase(env.packages);
+        return res.status(200).json(env);
+      }
+      if (req.method === 'POST') {
+        const payload = parseBody(req);
+        if (!Array.isArray(payload?.packages)) return res.status(400).json({ error: 'Expected packages array' });
+        const env = { v: 2, rev: Number(payload.rev) || Date.now(), packages: payload.packages };
+        savePackagesEnvelope(env);
+        await Promise.all([syncPackagesEnvelopeToSupabase(env), syncPackagesToSupabase(env.packages)]);
+        return res.status(200).json({ success: true, rev: env.rev, count: env.packages.length });
+      }
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
+    if (subpath === '/packages') {
+      if (req.method === 'GET') {
+        const cloud = await getPackagesFromSupabase();
+        return res.status(200).json(cloud || getPackagesList());
+      }
+      if (req.method === 'POST') {
+        const packages = parseBody(req);
+        if (!Array.isArray(packages)) return res.status(400).json({ error: 'Expected array' });
+        savePackagesList(packages);
+        const cloudSynced = await syncPackagesToSupabase(packages);
+        return res.status(200).json({ success: true, count: packages.length, cloudSynced });
+      }
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
+    if (subpath === '/activity') {
+      if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+      return res.status(200).json(getActivityDashboard());
+    }
+
+    if (subpath === '/activity/event') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const result = recordActivityEvent(parseBody(req));
+      return res.status(200).json(result);
+    }
+
+    if (subpath === '/activity/user') {
+      if (req.method !== 'DELETE') return res.status(405).json({ error: 'Method not allowed' });
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+      const userKey = getQueryParam(req, 'user');
+      if (!userKey) return res.status(400).json({ error: 'Missing user parameter' });
+      const ok = deleteActivityUser(userKey);
+      return res.status(200).json({ success: ok });
+    }
+
+    return res.status(404).json({ error: `API route not found: ${subpath}` });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Internal server error' });
+  }
+}

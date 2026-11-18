@@ -2,9 +2,11 @@ import "dotenv/config";
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getAdminDataFromSupabase, syncAdminDataToSupabase } from './supabaseHelper.ts';
+import { getAdminDataFromSupabase, syncAdminDataToSupabase } from './supabaseHelper.js';
 
-const dataDir = path.join(process.cwd(), 'data');
+const dataDir = process.env.VERCEL
+  ? path.join('/tmp', 'tba_data')
+  : path.join(process.cwd(), 'data');
 if (!fs.existsSync(dataDir)) {
   try {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -47,6 +49,19 @@ function getSessionSecret(): string {
     }
   } catch (_) {}
 
+  const envSeed =
+    process.env.TELEGRAM_BOT_TOKEN ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.RAZORPAY_KEY_SECRET ||
+    process.env.FIREBASE_API_KEY;
+  if (envSeed) {
+    cachedSecret = crypto
+      .createHmac('sha256', 'tba_admin_session_derivation_v1')
+      .update(envSeed)
+      .digest('hex');
+    return cachedSecret;
+  }
+
   const generated = crypto.randomBytes(32).toString('hex');
   cachedSecret = generated;
   try {
@@ -76,7 +91,7 @@ function loadRevokedSessions(): void {
 }
 loadRevokedSessions();
 
-(async () => {
+const securityHydrationPromise = (async () => {
   try {
     const cloudRevoked = await getAdminDataFromSupabase<Record<string, number>>('admin/revoked_sessions.json');
     if (cloudRevoked && typeof cloudRevoked === 'object') {
@@ -88,6 +103,10 @@ loadRevokedSessions();
     }
   } catch (_) {}
 })();
+
+export async function ensureSecurityHydrated(): Promise<void> {
+  await Promise.race([securityHydrationPromise, new Promise((r) => setTimeout(r, 2000))]);
+}
 
 function persistRevokedSessions(): void {
   const now = Date.now();

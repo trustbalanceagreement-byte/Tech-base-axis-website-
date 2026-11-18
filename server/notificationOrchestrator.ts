@@ -5,16 +5,23 @@ import path from 'node:path';
 import {
   sendAdminOneSignalNotification,
   recordRecentNotification,
+  ensureOneSignalHydrated,
   type AdminNotificationEvent,
   type OneSignalNotificationResponse
-} from './onesignalService.ts';
-import { recordInquiryFromNotification } from './inquiryHelper.ts';
-import { sendTelegramNotification, isTelegramConfigured } from './telegramService.ts';
-import { sendWebPushToAuthorizedAdmins, isWebPushConfigured } from './webPushService.ts';
-import { recordAuditLog } from './adminSecurity.ts';
-import { getAdminDataFromSupabase, syncAdminDataToSupabase } from './supabaseHelper.ts';
+} from './onesignalService.js';
+import { recordInquiryFromNotification } from './inquiryHelper.js';
+import { sendTelegramNotification, isTelegramConfigured } from './telegramService.js';
+import {
+  sendWebPushToAuthorizedAdmins,
+  isWebPushConfigured,
+  ensureWebPushHydrated
+} from './webPushService.js';
+import { recordAuditLog, ensureSecurityHydrated } from './adminSecurity.js';
+import { getAdminDataFromSupabase, syncAdminDataToSupabase } from './supabaseHelper.js';
 
-const dataDir = path.join(process.cwd(), 'data');
+const dataDir = process.env.VERCEL
+  ? path.join('/tmp', 'tba_data')
+  : path.join(process.cwd(), 'data');
 if (!fs.existsSync(dataDir)) {
   try {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -90,7 +97,7 @@ function loadLedger(): void {
 }
 loadLedger();
 
-(async () => {
+const orchestratorHydrationPromise = (async () => {
   try {
     const cloud = await getAdminDataFromSupabase<NotificationDeliveryRecord[]>('admin/notification_events.json');
     if (Array.isArray(cloud)) {
@@ -103,6 +110,18 @@ loadLedger();
     }
   } catch (_) {}
 })();
+
+export async function ensureOrchestratorHydrated(): Promise<void> {
+  await Promise.race([
+    Promise.all([
+      orchestratorHydrationPromise,
+      ensureSecurityHydrated(),
+      ensureWebPushHydrated(),
+      ensureOneSignalHydrated()
+    ]),
+    new Promise((r) => setTimeout(r, 2500))
+  ]);
+}
 
 function persistLedger(): void {
   const arr = Array.from(ledgerMap.values())
@@ -296,6 +315,7 @@ export interface DispatchNotificationResult {
 }
 
 export async function dispatchAdminNotification(rawEvent: any): Promise<DispatchNotificationResult> {
+  await ensureOrchestratorHydrated();
   const event = sanitizeNotificationEvent(rawEvent);
 
   const refId =

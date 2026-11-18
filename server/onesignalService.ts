@@ -1,8 +1,8 @@
 import "dotenv/config";
 import fs from 'fs';
 import path from 'path';
-import { syncAdminDevicesToSupabase, getAdminDevicesFromSupabase } from './supabaseHelper.ts';
-import { recordInquiryFromNotification } from './inquiryHelper.ts';
+import { syncAdminDevicesToSupabase, getAdminDevicesFromSupabase } from './supabaseHelper.js';
+import { recordInquiryFromNotification } from './inquiryHelper.js';
 
 /**
  * OneSignal Admin Notification Automation Service (Server-Side Only)
@@ -14,7 +14,7 @@ import { recordInquiryFromNotification } from './inquiryHelper.ts';
  * and NEVER exposed to frontend or client bundles.
  */
 
-import { getApprovedAdminOneSignalIds } from './webPushService.ts';
+import { getApprovedAdminOneSignalIds } from './webPushService.js';
 
 export interface AdminNotificationEvent {
   eventType: 
@@ -112,7 +112,9 @@ export interface OneSignalNotificationResponse {
 // Default identifiers (Can be overridden via server environment variables)
 const DEFAULT_APP_ID = 'f9cfc686-a78c-445f-a436-8b6bb2e6bdff';
 
-const dataDir = path.join(process.cwd(), 'data');
+const dataDir = process.env.VERCEL
+  ? path.join('/tmp', 'tba_data')
+  : path.join(process.cwd(), 'data');
 const adminDevicesFilePath = path.join(dataDir, 'admin_devices.json');
 
 function loadStoredAdminDevices(): Set<string> {
@@ -131,7 +133,7 @@ function loadStoredAdminDevices(): Set<string> {
 // Store of actively registered admin phone/browser subscription IDs
 const activeAdminSubscriptions = loadStoredAdminDevices();
 
-(async () => {
+const oneSignalHydrationPromise = (async () => {
   try {
     const supaDevices = await getAdminDevicesFromSupabase();
     if (Array.isArray(supaDevices)) {
@@ -143,6 +145,10 @@ const activeAdminSubscriptions = loadStoredAdminDevices();
     }
   } catch (_) {}
 })();
+
+export async function ensureOneSignalHydrated(): Promise<void> {
+  await Promise.race([oneSignalHydrationPromise, new Promise((r) => setTimeout(r, 2000))]);
+}
 
 /**
  * Dynamically register the active device where the Admin Console is currently open

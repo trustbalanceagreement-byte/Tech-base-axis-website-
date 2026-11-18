@@ -1,20 +1,21 @@
 import "dotenv/config";
 import type webpushTypes from 'web-push';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getAdminDataFromSupabase, syncAdminDataToSupabase } from './supabaseHelper.ts';
-import { isAuthorizedAdminEmail, isSessionRevoked, type AdminSessionPayload } from './adminSecurity.ts';
+import { getAdminDataFromSupabase, syncAdminDataToSupabase } from './supabaseHelper.js';
+import { isAuthorizedAdminEmail, isSessionRevoked, type AdminSessionPayload } from './adminSecurity.js';
 
 function loadWebPush(): typeof webpushTypes {
-  if (typeof import.meta !== 'undefined' && import.meta.url) {
-    return createRequire(import.meta.url)('web-push');
-  }
-  return require('web-push');
+  const rootPkgUrl = pathToFileURL(path.join(process.cwd(), 'package.json')).href;
+  return createRequire(rootPkgUrl)('web-push');
 }
 const webpush = loadWebPush();
 
-const dataDir = path.join(process.cwd(), 'data');
+const dataDir = process.env.VERCEL
+  ? path.join('/tmp', 'tba_data')
+  : path.join(process.cwd(), 'data');
 if (!fs.existsSync(dataDir)) {
   try {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -127,7 +128,7 @@ function loadDevicesFromDisk(): void {
 }
 loadDevicesFromDisk();
 
-(async () => {
+const webPushHydrationPromise = (async () => {
   try {
     if (!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY)) {
       const cloudVapid = await getAdminDataFromSupabase<VapidKeys>('admin/vapid_keys.json');
@@ -151,6 +152,10 @@ loadDevicesFromDisk();
     }
   } catch (_) {}
 })();
+
+export async function ensureWebPushHydrated(): Promise<void> {
+  await Promise.race([webPushHydrationPromise, new Promise((r) => setTimeout(r, 2000))]);
+}
 
 function persistDevices(): void {
   const arr = Array.from(deviceStore.values());

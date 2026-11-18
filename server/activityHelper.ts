@@ -31,7 +31,9 @@ export interface ActivityStore {
   events: ActivityEvent[];
 }
 
-const dataDir = path.join(process.cwd(), 'data');
+const dataDir = process.env.VERCEL
+  ? path.join('/tmp', 'tba_data')
+  : path.join(process.cwd(), 'data');
 if (!fs.existsSync(dataDir)) {
   try {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -42,7 +44,9 @@ const activityFilePath = path.join(dataDir, 'user_activity.json');
 const projectsFilePath = path.join(dataDir, 'projects.json');
 const packagesFilePath = path.join(dataDir, 'packages.json');
 const packagesEnvelopePath = path.join(dataDir, 'packages-v2.json');
-const uploadsDir = path.join(process.cwd(), 'uploads');
+const uploadsDir = process.env.VERCEL
+  ? path.join('/tmp', 'tba_uploads')
+  : path.join(process.cwd(), 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   try {
     fs.mkdirSync(uploadsDir, { recursive: true });
@@ -756,8 +760,8 @@ export function savePackagesEnvelope(env: any): boolean {
 }
 
 export function handleUpload(payload: { filename: string; folder?: string; data: string }): { url: string; filename: string } {
-  const folder = payload.folder || 'media';
-  const uploadsBase = path.join(process.cwd(), 'uploads', folder);
+  const folder = String(payload.folder || 'media').replace(/[^a-zA-Z0-9_-]/g, '') || 'media';
+  const uploadsBase = path.join(uploadsDir, folder);
   if (!fs.existsSync(uploadsBase)) {
     fs.mkdirSync(uploadsBase, { recursive: true });
   }

@@ -7,7 +7,7 @@ import {
   getInquiriesFromSupabase,
   syncDeletedInquiriesToSupabase,
   getDeletedInquiriesFromSupabase
-} from './supabaseHelper.ts';
+} from './supabaseHelper.js';
 
 export interface ClientInquiry {
   id: string;
@@ -36,7 +36,9 @@ export interface ClientInquiry {
   cloudSavedAt?: string;
 }
 
-const dataDir = path.join(process.cwd(), 'data');
+const dataDir = process.env.VERCEL
+  ? path.join('/tmp', 'tba_data')
+  : path.join(process.cwd(), 'data');
 if (!fs.existsSync(dataDir)) {
   try {
     fs.mkdirSync(dataDir, { recursive: true });

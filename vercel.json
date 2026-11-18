@@ -1,5 +1,11 @@
 {
+  "framework": "vite",
+  "outputDirectory": "dist",
   "rewrites": [
+    {
+      "source": "/api/((?!index).*)",
+      "destination": "/api/index?__path=$1"
+    },
     {
       "source": "/admin",
       "destination": "/index.html"
