@@ -29,7 +29,11 @@ export const TechBaseAxisLogo: React.FC<TechBaseAxisLogoProps> = ({
       <div className="relative flex items-center justify-center shrink-0">
         <img
           src={tabLogo}
-          alt="Tech Base Axis - Web Development Company Kolkata Brand Logo"
+          alt="TECH BASE AXIS (TBA) Official Brand Logo — Web Development Company in West Bengal"
+          title="TECH BASE AXIS Official Logo"
+          width={149}
+          height={134}
+          decoding="async"
           className={`${dim.imgH} w-auto object-contain transition-transform duration-300 group-hover:scale-105 filter drop-shadow-[0_2px_12px_rgba(255,255,255,0.22)]`}
         />
       </div>

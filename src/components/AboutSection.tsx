@@ -163,7 +163,12 @@ export const AboutSection: React.FC<AboutSectionProps> = ({
                     {/* Founder Photo */}
                     <img
                       src={founderImage}
-                      alt="Bikram Ghosh, founder and web developer at Tech Base Axis, architecting modern digital systems in Kolkata"
+                      alt="Bikram Ghosh, Founder of TECH BASE AXIS (TBA), full-stack web developer and digital systems architect"
+                      title="Bikram Ghosh — Founder of TECH BASE AXIS"
+                      width={1086}
+                      height={1448}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover object-top filter grayscale contrast-125 brightness-95 group-hover:contrast-110 group-hover:brightness-100 transition-all duration-500"
                     />
 
@@ -267,7 +272,12 @@ export const AboutSection: React.FC<AboutSectionProps> = ({
                     {/* Full Card AI Photo */}
                     <img
                       src={companyCoverAiImage}
-                      alt="Tech Base Axis - Enterprise software engineering and web development headquarters in Kolkata"
+                      alt="TECH BASE AXIS web development, app engineering, and digital solutions studio in Kolkata, West Bengal"
+                      title="TECH BASE AXIS (TBA) — Digital Solutions & Engineering"
+                      width={661}
+                      height={377}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover object-center filter brightness-100 contrast-110 group-hover:scale-105 transition-transform duration-700 ease-out"
                     />

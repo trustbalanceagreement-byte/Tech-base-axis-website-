@@ -5,18 +5,12 @@ import { NavSection } from '../types';
  * ============================================================================
  * TECH BASE AXIS — SEMANTIC KEYWORD MAPPING & ANTI-CANNIBALIZATION FRAMEWORK
  * ============================================================================
- * 
+ *
  * Strategic Purpose:
  * Prevents internal keyword cannibalization between the root homepage and
- * individual deep-link sections (#projects, #packages, #contact) while 
- * optimizing entity relevance for AI generative engines (Google AI Overviews, 
- * Perplexity, ChatGPT Search, Copilot).
- * 
- * Keyword Allocation Hierarchy:
- * - Homepage (#home)    -> Primary: "Web Development Company Kolkata" (Head Brand Agency)
- * - Projects (#projects)-> Primary: "Full Stack Web Developer Portfolio Kolkata" (Proof-of-Work)
- * - Packages (#packages)-> Primary: "Web Development Packages Kolkata" (Pricing/Transactional)
- * - Contact (#contact)  -> Primary: "Contact Web Development Company Kolkata" (Direct Lead Gen)
+ * individual sub-pages (/projects, /packages, /contact, /privacy, /terms) while
+ * strengthening brand entity clarity (TECH BASE AXIS / TBA / Bikram Ghosh / @bik.ram737),
+ * West Bengal regional search visibility, and AI engine comprehension (GEO & AEO).
  * ============================================================================
  */
 
@@ -51,144 +45,149 @@ export function sectionFromPath(pathname: string): NavSection | null {
 
 export const SECTION_SEO_MAP: Record<NavSection, SectionSEOConfig> = {
   /**
-   * HOMEPAGE (#home)
-   * Role: Master Topical Authority & Brand Entity Root
-   * Focus: Broad organizational credibility, core full-stack service offering in Kolkata.
+   * HOMEPAGE (/)
+   * Role: Master Topical Authority, Entity Root & West Bengal Service Hub
    */
   home: {
-    primaryKeyword: 'Web Development Company Kolkata',
+    primaryKeyword: 'Web Development Company in West Bengal',
     secondaryKeywords: [
-      'Bikram Ghosh Web Developer',
+      'TECH BASE AXIS',
       'Tech Base Axis',
-      'Kolkata Web Developers',
-      'Custom Software Development Kolkata',
-      'Full Stack Developer Kolkata',
-      'Cloud Architecture Kolkata',
+      'TBA',
+      'Bikram Ghosh',
+      'Bikram Ghosh Tech Base Axis',
+      '@bik.ram737',
+      'Web Development Company in Kolkata',
+      'Website Development Company in Kalyani',
+      'Website Developer in Nadia',
+      'Custom Website Development',
+      'E-commerce Website Development',
+      'Android App Development',
+      'AI Automation Services',
+      'Website Maintenance Services',
     ],
     searchIntent: 'Commercial Investigation',
-    semanticRole: 'Topical Hub: Establishes Tech Base Axis as the top-tier web development firm founded by Bikram Ghosh in Kolkata.',
-    title: 'Tech Base Axis | Web Development Company Kolkata | Bikram Ghosh Web Developer',
-    description: 'Tech Base Axis is a premier web development company in Kolkata, founded by Bikram Ghosh. We engineer high-performance web applications, scalable cloud platforms, and bespoke digital solutions.',
-    ogTitle: 'Tech Base Axis | Web Development Company Kolkata | Bikram Ghosh Web Developer',
-    ogDescription: 'Tech Base Axis is a premier web development company in Kolkata, founded by Bikram Ghosh. We engineer high-performance web applications, scalable cloud platforms, and bespoke digital solutions.',
-    ogUrl: 'https://www.tbaonline.online',
+    semanticRole: 'Topical Hub: Establishes TECH BASE AXIS (TBA) founded by Bikram Ghosh as a full-stack web, app, automation, and digital solutions company in West Bengal.',
+    title: 'TECH BASE AXIS | Web Development Company in West Bengal & Kolkata',
+    description: 'TECH BASE AXIS (TBA), founded by Bikram Ghosh in Kolkata, West Bengal, builds custom websites, apps, AI automation, e-commerce, and maintenance across India.',
+    ogTitle: 'TECH BASE AXIS (TBA) | Web Development Company in West Bengal & Kolkata',
+    ogDescription: 'Custom websites, web & mobile apps, e-commerce platforms, AI automation, and website maintenance by Bikram Ghosh across West Bengal & India.',
+    ogUrl: 'https://www.tbaonline.online/',
   },
 
   /**
-   * PROJECTS
-   * Role: Proof of Work & Empirical Evidence Node
-   * Focus: Case studies, verified production builds, and technology stack demonstrations.
-   * Anti-Cannibalization Rule: Quarantines "Portfolio", "Case Studies", and "Demos" away from the homepage.
+   * PROJECTS (/projects)
+   * Role: Proof of Work, Portfolio & Software Engineering Case Studies
    */
   projects: {
-    primaryKeyword: 'Full Stack Web Developer Portfolio Kolkata',
+    primaryKeyword: 'Full-Stack Web & Software Development Portfolio West Bengal',
     secondaryKeywords: [
-      'Bikram Ghosh Web Developer',
-      'Web Application Case Studies Kolkata',
       'Tech Base Axis Projects',
-      'Production React TypeScript Portfolio',
-      'Custom Software Development Demos Kolkata',
+      'Bikram Ghosh Portfolio',
+      'Web Application Development',
+      'E-commerce Website Development',
+      'AI Automation Case Studies',
+      'Custom Software Development Kolkata',
+      'Android App Development Portfolio',
     ],
     searchIntent: 'Commercial Investigation',
-    semanticRole: 'Evidence Node: Validates engineering capabilities with production case studies, preventing query overlap with general agency inquiries.',
-    title: 'Projects & Case Studies | Bikram Ghosh Web Developer | Kolkata',
-    description: 'Explore production software, web apps, and digital solutions delivered by Kolkata web development company Tech Base Axis and lead web developer Bikram Ghosh.',
-    ogTitle: 'Featured Projects | Tech Base Axis - Web Development Company Kolkata',
-    ogDescription: 'Explore production software, web apps, and digital solutions delivered by Kolkata web development company Tech Base Axis and lead web developer Bikram Ghosh.',
+    semanticRole: 'Evidence Node: Showcases delivered software architectures, web platforms, e-commerce builds, and AI automation pipelines.',
+    title: 'Projects & Portfolio | TECH BASE AXIS by Bikram Ghosh',
+    description: 'Explore custom web applications, e-commerce sites, software architecture, and AI automation projects engineered by TECH BASE AXIS and Bikram Ghosh in West Bengal.',
+    ogTitle: 'Projects & Engineering Showcase | TECH BASE AXIS (TBA)',
+    ogDescription: 'Explore custom web applications, e-commerce sites, software architecture, and AI automation projects engineered by TECH BASE AXIS and Bikram Ghosh.',
     ogUrl: 'https://www.tbaonline.online/projects',
   },
 
   /**
-   * PACKAGES
-   * Role: Commercial Offer & Transactional Pricing Node
-   * Focus: Service tier pricing, package inclusions, hourly/milestone rates, and contract models.
-   * Anti-Cannibalization Rule: Exclusively owns terms with commercial modifier "Packages", "Cost", and "Pricing".
+   * PACKAGES (/packages)
+   * Role: Commercial Offer, Packages, Maintenance Plans & FAQ Node
    */
   packages: {
-    primaryKeyword: 'Web Development Packages Kolkata',
+    primaryKeyword: 'Web Development Packages & Maintenance Plans West Bengal',
     secondaryKeywords: [
-      'Website Development Cost Kolkata',
-      'Hire Bikram Ghosh Web Developer',
-      'Tech Base Axis Pricing',
-      'Custom Web Development Rates India',
-      'Full Stack Development Retainer Kolkata',
+      'Website Maintenance Services',
+      'Business Website Development Cost',
+      'TECH BASE AXIS Pricing',
+      'Custom Website Packages Kolkata',
+      'Web Design Packages Kalyani Nadia',
+      'E-commerce & SaaS Development Plans',
     ],
     searchIntent: 'Transactional',
-    semanticRole: 'Commercial Offer Node: Targets high-intent clients actively seeking budget, package scope, and hiring options.',
-    title: 'Web Development Packages & Pricing | Tech Base Axis Kolkata',
-    description: 'Transparent web development packages from Kolkata\'s leading tech firm Tech Base Axis. Hire Bikram Ghosh, senior web developer, for bespoke digital solutions.',
-    ogTitle: 'Engineering Packages & Pricing | Tech Base Axis Kolkata',
-    ogDescription: 'Transparent web development packages from Kolkata\'s leading tech firm Tech Base Axis. Hire Bikram Ghosh, senior web developer, for bespoke digital solutions.',
+    semanticRole: 'Commercial Offer Node: Answers pricing, deliverables, timelines, code ownership, and website maintenance plan queries.',
+    title: 'Web Development Packages & Maintenance | TECH BASE AXIS',
+    description: 'Explore transparent website development, full-stack SaaS, e-commerce, and monthly website maintenance packages from TECH BASE AXIS across Kolkata & West Bengal.',
+    ogTitle: 'Web Development Packages & Maintenance Plans | TECH BASE AXIS',
+    ogDescription: 'Compare custom website builds and monthly maintenance packages with 100% source code ownership from TECH BASE AXIS and Bikram Ghosh.',
     ogUrl: 'https://www.tbaonline.online/packages',
   },
 
   /**
-   * CONTACT
-   * Role: Conversion & Local Geographic Outreach Node
-   * Focus: Direct lead generation, office booking, phone/email contact, and client consultation.
-   * Anti-Cannibalization Rule: Exclusively targets direct action verbs ("Contact", "Consultation", "Book").
+   * CONTACT (/contact)
+   * Role: Local Citation, Quote, Appointment & Enquiry Conversion Node
    */
   contact: {
-    primaryKeyword: 'Contact Web Development Company Kolkata',
+    primaryKeyword: 'Contact Web Development Company in Kolkata & West Bengal',
     secondaryKeywords: [
-      'Hire Bikram Ghosh Web Developer',
-      'Web Developer Kolkata Contact',
-      'Tech Base Axis Consultation',
-      'Software Engineering Inquiries Kolkata',
-      'Tech Base Axis Office Kolkata',
+      'Contact TECH BASE AXIS',
+      'Hire Bikram Ghosh',
+      'Website Developer Kalyani Nadia Contact',
+      'Custom Website Quote West Bengal',
+      'Book Web Development Consultation',
+      'Bikram Ghosh TBA Contact',
     ],
     searchIntent: 'Transactional',
-    semanticRole: 'Local Action Node: Anchors geographical NAP (Name, Address, Phone) citation relevance for local search queries.',
-    title: 'Contact Tech Base Axis | Hire Bikram Ghosh Web Developer Kolkata',
-    description: 'Get in touch with Tech Base Axis, a leading web development company in Kolkata. Consult with Bikram Ghosh to architect and build your next web application.',
-    ogTitle: 'Contact Tech Base Axis | Web Development Company Kolkata',
-    ogDescription: 'Get in touch with Tech Base Axis, a leading web development company in Kolkata. Consult with Bikram Ghosh to architect and build your next web application.',
+    semanticRole: 'Local Action & Conversion Node: Direct appointment booking, quote estimation, and project enquiries with Bikram Ghosh in West Bengal.',
+    title: 'Contact TECH BASE AXIS | Hire Bikram Ghosh in West Bengal',
+    description: 'Book an appointment, request a custom website quote, or send a project enquiry to TECH BASE AXIS and founder Bikram Ghosh serving Kolkata, Kalyani, Nadia & West Bengal.',
+    ogTitle: 'Contact TECH BASE AXIS (TBA) | Bikram Ghosh — West Bengal',
+    ogDescription: 'Schedule a consultation, request a custom project quote, or connect directly with Bikram Ghosh at TECH BASE AXIS in Kolkata, West Bengal.',
     ogUrl: 'https://www.tbaonline.online/contact',
   },
 
   /**
-   * ADMIN
-   * Role: Internal Operations Console (Excluded from Public Search Indexing)
+   * ADMIN (/admin)
+   * Role: Internal Operations Console (Excluded from Search Indexing)
    */
   admin: {
     primaryKeyword: 'Admin Console',
-    secondaryKeywords: ['Tech Base Axis Portal', 'Administrative Control'],
+    secondaryKeywords: ['TECH BASE AXIS Portal', 'Administrative Control'],
     searchIntent: 'Administrative',
-    semanticRole: 'Private System Node: Must be ignored by public search engines.',
-    title: 'Admin Console | Tech Base Axis',
-    description: 'Restricted administrative control center for Tech Base Axis web engineering platform.',
-    ogTitle: 'Admin Console | Tech Base Axis',
-    ogDescription: 'Restricted administrative control center for Tech Base Axis web engineering platform.',
+    semanticRole: 'Private System Node: Excluded from public search indexing.',
+    title: 'Admin Console | TECH BASE AXIS',
+    description: 'Restricted administrative control center for TECH BASE AXIS.',
+    ogTitle: 'Admin Console | TECH BASE AXIS',
+    ogDescription: 'Restricted administrative control center for TECH BASE AXIS.',
     ogUrl: 'https://www.tbaonline.online/admin',
   },
 
   /**
-   * PRIVACY POLICY
+   * PRIVACY POLICY (/privacy)
    */
   privacy: {
-    primaryKeyword: 'Tech Base Axis Privacy Policy',
-    secondaryKeywords: ['Data Protection', 'Confidentiality Agreement Kolkata', 'Client Data Security'],
+    primaryKeyword: 'TECH BASE AXIS Privacy Policy',
+    secondaryKeywords: ['Client Data Security', 'Confidentiality Agreement West Bengal', 'TBA Privacy Policy'],
     searchIntent: 'Informational',
-    semanticRole: 'Legal Transparency Node: Details data processing, encryption, and client rights.',
-    title: 'Privacy Policy | Tech Base Axis & Bikram Ghosh',
-    description: 'Learn how Tech Base Axis protects your technical data, project specs, and personal information with enterprise-grade encryption and zero data resale.',
-    ogTitle: 'Privacy Policy | Tech Base Axis & Bikram Ghosh',
-    ogDescription: 'Learn how Tech Base Axis protects your technical data, project specs, and personal information with enterprise-grade encryption and zero data resale.',
+    semanticRole: 'Legal Transparency Node: Details data protection, encryption, and client privacy rights.',
+    title: 'Privacy Policy | TECH BASE AXIS (TBA) & Bikram Ghosh',
+    description: 'Read how TECH BASE AXIS protects client inquiries, payment records, and project data with TLS encryption, strict access control, and zero third-party resale.',
+    ogTitle: 'Privacy Policy | TECH BASE AXIS & Bikram Ghosh',
+    ogDescription: 'Learn how TECH BASE AXIS safeguards your technical specifications, billing records, and personal data.',
     ogUrl: 'https://www.tbaonline.online/privacy',
   },
 
   /**
-   * TERMS & CONDITIONS (INCLUDES REFUND POLICY)
+   * TERMS & CONDITIONS (/terms)
    */
   terms: {
-    primaryKeyword: 'Tech Base Axis Terms & Conditions',
-    secondaryKeywords: ['Strict No-Refund Policy', 'Software Development Agreement Kolkata', 'Payment Terms'],
+    primaryKeyword: 'TECH BASE AXIS Terms & Refund Policy',
+    secondaryKeywords: ['No-Refund Policy', 'Software Development Agreement India', 'Code Ownership Terms'],
     searchIntent: 'Informational',
-    semanticRole: 'Legal & Policy Node: Details service terms, milestone billing, and our strict no-refund policy.',
-    title: 'Terms & Conditions | Strict No-Refund Policy | Tech Base Axis',
-    description: 'Review our terms of service, payment milestones, code ownership guarantees, and strict no-refund policy across all digital solutions and services.',
-    ogTitle: 'Terms & Conditions & Strict No-Refund Policy | Tech Base Axis',
-    ogDescription: 'Review our terms of service, payment milestones, code ownership guarantees, and strict no-refund policy across all digital solutions and services.',
+    semanticRole: 'Legal & Policy Node: Details project agreements, 100% code ownership, bug warranty, and refund policy.',
+    title: 'Terms & Refund Policy | TECH BASE AXIS by Bikram Ghosh',
+    description: 'Review TECH BASE AXIS terms of service, 100% client source code ownership, 30-day bug warranty, milestone billing, and strict no-refund policy.',
+    ogTitle: 'Terms, Code Ownership & Refund Policy | TECH BASE AXIS',
+    ogDescription: 'Service scope, 100% client IP ownership, 30-day bug warranty, and payment terms at TECH BASE AXIS.',
     ogUrl: 'https://www.tbaonline.online/terms',
   },
 };
@@ -219,11 +218,12 @@ export function useSectionSEO(activeSection: NavSection) {
     setOrUpdateMeta('property', 'og:title', config.ogTitle);
     setOrUpdateMeta('property', 'og:description', config.ogDescription);
     setOrUpdateMeta('property', 'og:url', config.ogUrl);
-    setOrUpdateMeta('property', 'og:site_name', 'Tech Base Axis');
+    setOrUpdateMeta('property', 'og:site_name', 'TECH BASE AXIS');
 
     // Update Twitter card metadata
     setOrUpdateMeta('name', 'twitter:title', config.ogTitle);
     setOrUpdateMeta('name', 'twitter:description', config.ogDescription);
+    setOrUpdateMeta('name', 'twitter:url', config.ogUrl);
 
     // Update canonical link
     let canonical = document.querySelector('link[rel="canonical"]');
@@ -233,19 +233,14 @@ export function useSectionSEO(activeSection: NavSection) {
       document.head.appendChild(canonical);
     }
     canonical.setAttribute('href', config.ogUrl);
-    setOrUpdateMeta('name', 'twitter:url', config.ogUrl);
 
-    // For admin section, instruct search engines not to index
-    let robots = document.querySelector('meta[name="robots"]');
-    if (activeSection === 'admin') {
-      if (!robots) {
-        robots = document.createElement('meta');
-        robots.setAttribute('name', 'robots');
-        document.head.appendChild(robots);
-      }
-      robots.setAttribute('content', 'noindex, nofollow');
-    } else if (robots) {
-      robots.setAttribute('content', 'index, follow');
-    }
+    // Preserve rich snippet & large image preview directives on all public pages; noindex admin
+    const robotsContent =
+      activeSection === 'admin'
+        ? 'noindex, nofollow'
+        : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
+
+    setOrUpdateMeta('name', 'robots', robotsContent);
+    setOrUpdateMeta('name', 'googlebot', robotsContent);
   }, [activeSection]);
 }

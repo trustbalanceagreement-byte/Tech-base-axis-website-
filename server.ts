@@ -455,14 +455,16 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
 // Dynamic automated sitemap.xml for Google, Bing, and search engine crawlers
 app.get("/sitemap.xml", (req, res) => {
+  const prebuiltSitemap = path.join(process.cwd(), "dist", "sitemap.xml");
+  res.setHeader("Content-Type", "application/xml; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=3600, s-maxage=86400");
+  if (fs.existsSync(prebuiltSitemap)) {
+    return res.status(200).send(fs.readFileSync(prebuiltSitemap, "utf-8"));
+  }
   const host = req.get("host");
   const protocol = req.protocol === "https" || req.get("x-forwarded-proto") === "https" ? "https" : "http";
   const baseUrl = host ? `${protocol}://${host}` : "https://www.tbaonline.online";
-
-  const xml = generateSitemapXml(baseUrl);
-  res.setHeader("Content-Type", "application/xml; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=3600, s-maxage=86400");
-  res.status(200).send(xml);
+  return res.status(200).send(generateSitemapXml(baseUrl));
 });
 
 // Automated robots.txt route
@@ -471,29 +473,89 @@ app.get("/robots.txt", (req, res) => {
   const protocol = req.protocol === "https" || req.get("x-forwarded-proto") === "https" ? "https" : "http";
   const baseUrl = host ? `${protocol}://${host}` : "https://www.tbaonline.online";
 
-  const robots = `# ==========================================
-# Tech Base Axis - Search Engine Robots Policy
-# Website: https://www.tbaonline.online
-# ==========================================
+  const robots = `# Tech Base Axis (TECH BASE AXIS / TBA) - Crawler & Indexing Policy
+# Canonical Website: https://www.tbaonline.online
 
-# Allow all major search engines
 User-agent: *
 Allow: /
+Disallow: /admin
 Disallow: /api/
 
-# Explicitly permit major search engine crawlers
 User-agent: Googlebot
 Allow: /
+Disallow: /admin
 Disallow: /api/
 
 User-agent: Googlebot-Image
 Allow: /
+Allow: /bikram-ghosh.jpg
+Allow: /tab_logo.png
+Allow: /tab_logo.webp
+Allow: /og-image.jpg
+Allow: /assets/
+Disallow: /admin
+Disallow: /api/
 
 User-agent: Bingbot
 Allow: /
+Disallow: /admin
 Disallow: /api/
 
-# Official XML Sitemap Location
+User-agent: Applebot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Claude-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Perplexity-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
 Sitemap: ${baseUrl}/sitemap.xml
 `;
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -811,6 +873,7 @@ app.post("/api/verify-payment", async (req, res) => {
 
 // Ensure any unhandled API request returns JSON rather than HTML
 app.all("/api/*", (_req, res) => {
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
   res.status(404).json({ error: "API endpoint not found" });
 });
 
@@ -818,9 +881,30 @@ app.all("/api/*", (_req, res) => {
 const distPath = path.join(process.cwd(), "dist");
 app.use(express.static(distPath));
 
-// For SPA routing, serve index.html for any request that doesn't match a static file
-app.get("*", (_req, res) => {
-  res.sendFile(path.join(distPath, "index.html"));
+const PRERENDERED_ROUTES = new Set(["projects", "packages", "contact", "privacy", "terms"]);
+
+// For SPA & prerendered route serving, serve route-specific metadata HTML when available
+app.get("*", (req, res) => {
+  const cleanPath = req.path.replace(/^\/+|\/+$/g, "").toLowerCase();
+  if (cleanPath === "admin") {
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    return res.sendFile(path.join(distPath, "index.html"));
+  }
+  if (PRERENDERED_ROUTES.has(cleanPath)) {
+    const routeHtml = path.join(distPath, cleanPath, "index.html");
+    if (fs.existsSync(routeHtml)) {
+      return res.sendFile(routeHtml);
+    }
+  }
+  if (!cleanPath) {
+    return res.sendFile(path.join(distPath, "index.html"));
+  }
+  const notFoundHtml = path.join(distPath, "404.html");
+  if (fs.existsSync(notFoundHtml)) {
+    res.setHeader("X-Robots-Tag", "noindex, follow");
+    return res.status(404).sendFile(notFoundHtml);
+  }
+  return res.sendFile(path.join(distPath, "index.html"));
 });
 
 app.listen(PORT, "0.0.0.0", () => {

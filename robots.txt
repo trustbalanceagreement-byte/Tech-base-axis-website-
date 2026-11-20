@@ -1,24 +1,86 @@
-# ==========================================
-# Tech Base Axis - Search Engine Robots Policy
-# Website: https://www.tbaonline.online
-# ==========================================
+# Tech Base Axis (TECH BASE AXIS / TBA) - Crawler & Indexing Policy
+# Canonical Website: https://www.tbaonline.online
 
-# Allow all major search engines (Googlebot, Bingbot, Applebot, DuckDuckBot, Yandex, etc.)
 User-agent: *
 Allow: /
+Disallow: /admin
 Disallow: /api/
 
-# Explicitly permit major search engine crawlers
+# Explicit image asset access for Google Images & visual indexing
 User-agent: Googlebot
 Allow: /
+Disallow: /admin
 Disallow: /api/
 
 User-agent: Googlebot-Image
 Allow: /
+Allow: /bikram-ghosh.jpg
+Allow: /tab_logo.png
+Allow: /tab_logo.webp
+Allow: /og-image.jpg
+Allow: /assets/
+Disallow: /admin
+Disallow: /api/
 
 User-agent: Bingbot
 Allow: /
+Disallow: /admin
 Disallow: /api/
 
-# Official XML Sitemap Location
+User-agent: Applebot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+# AI & Generative Answer-Engine Crawlers (GEO / AEO)
+User-agent: GPTBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Claude-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Perplexity-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
 Sitemap: https://www.tbaonline.online/sitemap.xml

@@ -1,17 +1,39 @@
-# Tech Base Axis
+# TECH BASE AXIS (TBA)
 
-> Tech Base Axis is a web development and digital solutions company based in Kolkata, West Bengal, India, founded by Bikram Ghosh. It builds custom web applications, e-commerce platforms, automation and AI systems, and cloud-based software for clients in India and worldwide.
+> TECH BASE AXIS (also known as Tech Base Axis, TBA, and Tba) is a website development, custom app development, software engineering, e-commerce, SEO, and AI automation agency in West Bengal, India, founded by Bikram Ghosh (@bik.ram737). Official domain: https://www.tbaonline.online/
+
+## Entity & Leadership
+- Official Company Name: TECH BASE AXIS
+- Brand Variations: Tech Base Axis, TECH BASE AXIS, TBA, Tba
+- Founder & Lead Software Architect: Bikram Ghosh (Handle: @bik.ram737 / bik.ram737)
+- Official Website: https://www.tbaonline.online/
+- Contact Email: techbaseaxis@gmail.com
+- WhatsApp & Phone: +91 94772 01106
 
 ## Pages
-- [Home](https://www.tbaonline.online/): Company overview, services, and client reviews
-- [Projects](https://www.tbaonline.online/projects): Portfolio of delivered software, web apps and digital solutions
-- [Packages](https://www.tbaonline.online/packages): Web development packages, add-ons and pricing, with online booking
-- [Contact](https://www.tbaonline.online/contact): Book an appointment, request a quote or send an enquiry
-- [Privacy Policy](https://www.tbaonline.online/privacy)
-- [Terms & Conditions](https://www.tbaonline.online/terms)
+- [Home](https://www.tbaonline.online/): Company overview, engineering philosophy, services, workflow, and client reviews
+- [Projects](https://www.tbaonline.online/projects): Portfolio of live web platforms, enterprise software, mobile apps, and AI systems
+- [Packages](https://www.tbaonline.online/packages): Transparent pricing for Website Design, E-Commerce, Custom Web Apps, Enterprise Systems, and Website Maintenance in India, plus FAQs
+- [Contact](https://www.tbaonline.online/contact): Book a consultation appointment, request a project quote, or send an enquiry
+- [Privacy Policy](https://www.tbaonline.online/privacy): Data privacy and protection terms
+- [Terms & Conditions](https://www.tbaonline.online/terms): Service terms and client IP ownership conditions
 
-## Key facts
-- Location: Kolkata, West Bengal, India (serves clients globally, remote)
-- Founder: Bikram Ghosh, full stack web developer and software architect
-- Services: custom web development, e-commerce, automation, cloud and AI-powered software
-- Stack: React, TypeScript, Node.js, Firebase, Supabase
+## Core Services
+- Custom Website Development & Responsive Web Design
+- E-Commerce Store & Payment Gateway Integration (Razorpay, UPI, Cards)
+- Custom Web Application & Android / Cross-Platform App Development
+- Enterprise Software Development & API Architecture
+- AI Automation & Intelligent Business Workflow Systems
+- Technical SEO, Local SEO, & 24/7 Website Maintenance Packages
+
+## Service Area (West Bengal, India & Global Remote)
+- Region: West Bengal, India
+- Key Cities & Districts Served: Kolkata, Kalyani, Nadia, Bidhannagar, Salt Lake, Howrah, Hooghly, Barasat, Krishnanagar, Ranaghat, Chakdaha, Barrackpore, Durgapur, Asansol, Siliguri, Malda, and Berhampore
+- Delivery Model: Local consultation across West Bengal and worldwide remote project execution
+
+## Verified Official Profiles
+- Instagram (Agency): https://www.instagram.com/tba7.01
+- Instagram (Founder Bikram Ghosh): https://www.instagram.com/bik.ram737/
+- LinkedIn: https://www.linkedin.com/in/tech-base-axis-b19b30411
+- Facebook: https://www.facebook.com/share/14k5nbF6FpS/
+- Google Business Review: https://g.page/r/CWplRg0jq_l5EBM/review

@@ -138,7 +138,11 @@ const TestimonialCard: React.FC<TestimonialCardProps> = ({
       <div className="flex items-center justify-between mb-3">
         <img
           src={testimonial.imgSrc}
-          alt={`${testimonial.by.split(',')[0]}`}
+          alt={`${testimonial.by.split(',')[0].trim()} — ${testimonial.by.split(',').slice(1).join(',').trim() || 'TECH BASE AXIS client'}`}
+          width={48}
+          height={56}
+          loading="lazy"
+          decoding="async"
           className="h-12 w-11 sm:h-14 sm:w-12 bg-neutral-900 object-cover object-top rounded-sm shadow-md shrink-0"
           style={{
             boxShadow: "3px 3px 0px rgba(0,0,0,0.6)"

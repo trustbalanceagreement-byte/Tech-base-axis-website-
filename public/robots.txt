@@ -1,12 +1,43 @@
-# Tech Base Axis - crawler policy
-# Website: https://www.tbaonline.online
+# Tech Base Axis (TECH BASE AXIS / TBA) - Crawler & Indexing Policy
+# Canonical Website: https://www.tbaonline.online
 
 User-agent: *
 Allow: /
 Disallow: /admin
 Disallow: /api/
 
-# AI / answer-engine crawlers are welcome on public pages
+# Explicit image asset access for Google Images & visual indexing
+User-agent: Googlebot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Googlebot-Image
+Allow: /
+Allow: /bikram-ghosh.jpg
+Allow: /tab_logo.png
+Allow: /tab_logo.webp
+Allow: /og-image.jpg
+Allow: /assets/
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Applebot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+# AI & Generative Answer-Engine Crawlers (GEO / AEO)
 User-agent: GPTBot
 Allow: /
 Disallow: /admin
@@ -49,24 +80,7 @@ Disallow: /api/
 
 User-agent: Google-Extended
 Allow: /
-
-User-agent: Applebot
-Allow: /
-
-User-agent: Applebot-Extended
-Allow: /
-
-User-agent: Bingbot
-Allow: /
 Disallow: /admin
 Disallow: /api/
-
-User-agent: Googlebot
-Allow: /
-Disallow: /admin
-Disallow: /api/
-
-User-agent: Googlebot-Image
-Allow: /
 
 Sitemap: https://www.tbaonline.online/sitemap.xml

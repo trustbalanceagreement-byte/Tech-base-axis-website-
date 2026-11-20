@@ -304,6 +304,9 @@ const ImageWithSkeleton: React.FC<{
       <img
         src={src}
         alt={alt}
+        title={alt}
+        loading="lazy"
+        decoding="async"
         className="w-full h-full object-cover group-hover:scale-105 transition-all duration-300 ease-out opacity-100"
       />
       <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-transparent to-transparent opacity-60 pointer-events-none" />

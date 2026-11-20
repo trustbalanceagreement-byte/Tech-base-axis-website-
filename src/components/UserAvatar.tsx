@@ -57,6 +57,8 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({ user, size = 'sm', class
       <img
         src={avatarUrl}
         alt={altText}
+        loading="lazy"
+        decoding="async"
         onError={() => setHasError(true)}
         className="w-full h-full object-cover object-center"
         referrerPolicy="no-referrer"

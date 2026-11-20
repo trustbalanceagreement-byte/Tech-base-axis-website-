@@ -17,11 +17,11 @@ import {
 gsap.registerPlugin(ScrollTrigger);
 
 // Import AI-generated 16:9 photorealistic corporate technology showcase images
-import imgAutomation from '../assets/images/regenerated_image_1793910323333.jpg';
-import imgCustomApp from '../assets/images/regenerated_image_1793910325500.jpg';
-import imgSoftwareDev from '../assets/images/regenerated_image_1793913809500.jpg';
-import imgWebDev from '../assets/images/regenerated_image_1793913814463.jpg';
-import imgAiSystems from '../assets/images/regenerated_image_1793913816389.jpg';
+import imgAutomation from '../assets/images/tech-base-axis-automation-solutions.jpg';
+import imgCustomApp from '../assets/images/tech-base-axis-custom-app-development.jpg';
+import imgSoftwareDev from '../assets/images/tech-base-axis-software-development.jpg';
+import imgWebDev from '../assets/images/tech-base-axis-web-development-west-bengal.jpg';
+import imgAiSystems from '../assets/images/tech-base-axis-ai-intelligent-systems.jpg';
 import imgDigitalSol from '../assets/images/bespoke-digital-business-solutions.webp';
 
 interface HowWeWorkSectionProps {
@@ -35,6 +35,9 @@ interface ServiceStage {
   title: string;
   description: string;
   image: string;
+  imageWidth: number;
+  imageHeight: number;
+  imageTitle: string;
   altText: string;
   icon: React.ElementType;
   tagline: string;
@@ -50,7 +53,10 @@ const SERVICES_DATA: ServiceStage[] = [
     title: 'Automation Solutions',
     description: 'We design and engineer autonomous business workflows that connect your apps, eliminate manual data entry, and execute business logic without human intervention.',
     image: imgAutomation,
-    altText: 'Tech Base Axis automation development team engineering robust continuous integration and workflow systems in Kolkata',
+    imageWidth: 884,
+    imageHeight: 672,
+    imageTitle: 'Business Automation & Workflow Systems — TECH BASE AXIS',
+    altText: 'TECH BASE AXIS engineering autonomous business workflow automation and API pipelines across West Bengal',
     icon: Workflow,
     tagline: 'Streamlined Pipelines & Workflows',
     metrics: 'Save up to 80% manual operating time',
@@ -67,7 +73,10 @@ const SERVICES_DATA: ServiceStage[] = [
     title: 'Custom App Development',
     description: 'From dynamic mobile apps to progressive web solutions, we build tailored software designed specifically for your unique operations, customer touchpoints, and business scale.',
     image: imgCustomApp,
-    altText: 'Tech Base Axis custom app development engineering tailored cross-platform mobile and web applications',
+    imageWidth: 1200,
+    imageHeight: 900,
+    imageTitle: 'Custom Android & Web Application Development — TECH BASE AXIS',
+    altText: 'TECH BASE AXIS custom Android mobile and progressive web application development interface showcase',
     icon: Smartphone,
     tagline: 'Native & Cross-Platform Precision',
     metrics: '60 FPS fluid native interfaces for iOS & Android',
@@ -84,7 +93,10 @@ const SERVICES_DATA: ServiceStage[] = [
     title: 'Software Development',
     description: 'We engineer rock-solid backend systems, APIs, and enterprise web platforms engineered for zero downtime, heavy database throughput, and effortless long-term maintainability.',
     image: imgSoftwareDev,
-    altText: 'Bikram Ghosh, lead web developer at Tech Base Axis, architecting scalable enterprise software solutions',
+    imageWidth: 847,
+    imageHeight: 1264,
+    imageTitle: 'Enterprise Software Development — TECH BASE AXIS by Bikram Ghosh',
+    altText: 'Enterprise software architecture, scalable backend APIs, and database engineering by TECH BASE AXIS founder Bikram Ghosh',
     icon: Code2,
     tagline: 'Scalable, High-Concurrency Architectures',
     metrics: '99.99% uptime with microservice reliability',
@@ -101,7 +113,10 @@ const SERVICES_DATA: ServiceStage[] = [
     title: 'Web Development',
     description: 'Modern, responsive, and performance-tuned web applications built with Next.js and React that load in under 1 second, rank on Google, and convert visitors into paying clients.',
     image: imgWebDev,
-    altText: 'Tech Base Axis web development company Kolkata building responsive, high-performance web applications',
+    imageWidth: 736,
+    imageHeight: 803,
+    imageTitle: 'Custom Website & E-Commerce Development — TECH BASE AXIS West Bengal',
+    altText: 'TECH BASE AXIS custom business website design, e-commerce, and full-stack web development in Kolkata and West Bengal',
     icon: Globe,
     tagline: 'Ultra-Fast, High-Converting Web Platforms',
     metrics: 'Sub-second speeds & 95+ Core Web Vitals',
@@ -118,7 +133,10 @@ const SERVICES_DATA: ServiceStage[] = [
     title: 'AI & Intelligent Systems',
     description: 'We integrate advanced generative AI, retrieval-augmented generation (RAG), and autonomous agents into your existing systems to automate analysis and deliver smarter outcomes.',
     image: imgAiSystems,
-    altText: 'Tech Base Axis AI and intelligent systems development engineering RAG pipelines and vector intelligence',
+    imageWidth: 873,
+    imageHeight: 1600,
+    imageTitle: 'AI Automation & Intelligent Systems — TECH BASE AXIS',
+    altText: 'AI automation pipelines, LLM reasoning agents, and vector retrieval systems engineered by TECH BASE AXIS',
     icon: Brain,
     tagline: 'Smart Reasoning, Agents & Neural Workflows',
     metrics: 'Sub-second inference & vector database retrieval',
@@ -135,7 +153,10 @@ const SERVICES_DATA: ServiceStage[] = [
     title: 'Complete Digital Solutions',
     description: 'A complete full-lifecycle technology partnership: we handle discovery, UI/UX architecture, custom engineering, payment integrations, domain management, and cloud maintenance.',
     image: imgDigitalSol,
-    altText: 'Complete bespoke digital business solutions delivered by Bikram Ghosh and Tech Base Axis in Kolkata',
+    imageWidth: 1376,
+    imageHeight: 768,
+    imageTitle: 'Complete Digital Business Solutions & Website Maintenance — TECH BASE AXIS',
+    altText: 'Bespoke digital business solutions, SEO, payment gateway setup, and 24/7 website maintenance by TECH BASE AXIS in Kolkata, West Bengal',
     icon: Layers,
     tagline: 'From Product Concept to Cloud Deployment',
     metrics: 'Full-stack delivery with guaranteed SLA support',
@@ -534,7 +555,11 @@ export const HowWeWorkSection: React.FC<HowWeWorkSectionProps> = ({ onNavigate }
                         <img
                           src={service.image}
                           alt={service.altText}
+                          title={service.imageTitle}
+                          width={service.imageWidth}
+                          height={service.imageHeight}
                           loading={index === 0 ? 'eager' : 'lazy'}
+                          decoding="async"
                           className="absolute inset-0 w-full h-full object-cover object-center filter contrast-105 brightness-100"
                         />
 

@@ -138,7 +138,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                       <span className="block">HELLO, I'M</span>
                       <span className="block">BIKRAM</span>
                       <span className="block">GHOSH</span>
-                      <span className="sr-only"> - Web Development Company in Kolkata, Tech Base Axis</span>
+                      <span className="sr-only"> — Founder of TECH BASE AXIS (TBA), Web Development Company in West Bengal &amp; Kolkata</span>
                     </h1>
                   </div>
 
@@ -149,17 +149,24 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                     
                     {/* Male Cutout / Portrait */}
                     <div className="relative z-10 w-full h-full flex items-end justify-center" itemScope itemType="https://schema.org/Person">
+                      <meta itemProp="name" content="Bikram Ghosh" />
+                      <meta itemProp="alternateName" content="bik.ram737" />
+                      <meta itemProp="jobTitle" content="Founder and Web Developer at TECH BASE AXIS" />
+                      <link itemProp="url" href="https://www.tbaonline.online/" />
                       <img
                         src="/bikram-ghosh.jpg"
                         onError={(e) => {
                           e.currentTarget.onerror = null;
                           e.currentTarget.src = founderImage;
                         }}
-                        alt="Bikram Ghosh - Founder and Full Stack Web Developer at Tech Base Axis Kolkata"
-                        title="Bikram Ghosh - Web Developer in Kolkata"
+                        alt="Bikram Ghosh, Founder of TECH BASE AXIS (TBA) and Web Developer in West Bengal"
+                        title="Bikram Ghosh — Founder of TECH BASE AXIS"
+                        width={900}
+                        height={1599}
                         itemProp="image"
                         fetchPriority="high"
                         loading="eager"
+                        decoding="async"
                         className="w-34 xs:w-42 sm:w-50 h-46 xs:h-54 sm:h-62 object-cover object-top rounded-b-xl filter grayscale contrast-125 brightness-95 drop-shadow-[0_16px_25px_rgba(0,0,0,0.9)]"
                       />
                     </div>
@@ -225,17 +232,24 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                   
                   {/* Person Cutout / Portrait in front of the red disk */}
                   <div className="relative z-10 w-full h-full flex items-end justify-center" itemScope itemType="https://schema.org/Person">
+                    <meta itemProp="name" content="Bikram Ghosh" />
+                    <meta itemProp="alternateName" content="bik.ram737" />
+                    <meta itemProp="jobTitle" content="Founder and Lead Web Developer at TECH BASE AXIS" />
+                    <link itemProp="url" href="https://www.tbaonline.online/" />
                     <img
                       src="/bikram-ghosh.jpg"
                       onError={(e) => {
                         e.currentTarget.onerror = null;
                         e.currentTarget.src = founderImage;
                       }}
-                      alt="Bikram Ghosh - Founder and Lead Full Stack Web Developer at Tech Base Axis Kolkata"
-                      title="Bikram Ghosh - Web Developer in Kolkata"
+                      alt="Bikram Ghosh — Founder of TECH BASE AXIS, full-stack web developer serving Kolkata and West Bengal"
+                      title="Bikram Ghosh, TECH BASE AXIS"
+                      width={900}
+                      height={1599}
                       itemProp="image"
                       fetchPriority="high"
                       loading="eager"
+                      decoding="async"
                       className="w-56 md:w-64 lg:w-76 h-[300px] md:h-[360px] lg:h-[420px] object-cover object-top rounded-b-2xl filter grayscale contrast-125 brightness-95 drop-shadow-[0_20px_35px_rgba(0,0,0,0.9)]"
                     />
                   </div>
