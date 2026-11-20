@@ -148,19 +148,20 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                     <div className="absolute right-0 top-1/2 -translate-y-1/2 w-32 xs:w-40 sm:w-48 h-32 xs:h-40 sm:h-48 rounded-full bg-[#e61e2b] shadow-[0_0_30px_rgba(230,30,43,0.6)] z-0" />
                     
                     {/* Male Cutout / Portrait */}
-                    <div className="relative z-10 w-full h-full flex items-end justify-center" itemScope itemType="https://schema.org/Person">
+                    <div className="relative z-10 w-full h-full flex items-end justify-center" itemScope itemType="https://schema.org/Person" itemID="https://www.tbaonline.online/#founder">
                       <meta itemProp="name" content="Bikram Ghosh" />
                       <meta itemProp="alternateName" content="bik.ram737" />
                       <meta itemProp="jobTitle" content="Founder and Web Developer at TECH BASE AXIS" />
                       <link itemProp="url" href="https://www.tbaonline.online/" />
+                      <link itemProp="sameAs" href="https://www.instagram.com/bik.ram737/" />
                       <img
                         src="/bikram-ghosh.jpg"
                         onError={(e) => {
                           e.currentTarget.onerror = null;
                           e.currentTarget.src = founderImage;
                         }}
-                        alt="Bikram Ghosh, Founder of TECH BASE AXIS (TBA) and Web Developer in West Bengal"
-                        title="Bikram Ghosh — Founder of TECH BASE AXIS"
+                        alt="Bikram Ghosh, founder of TECH BASE AXIS"
+                        title="Bikram Ghosh, founder of TECH BASE AXIS"
                         width={900}
                         height={1599}
                         itemProp="image"
@@ -231,19 +232,20 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                   <div className="absolute right-2 lg:right-4 top-1/2 -translate-y-1/2 w-56 md:w-64 lg:w-72 h-56 md:h-64 lg:h-72 rounded-full bg-[#e61e2b] shadow-[0_0_45px_rgba(230,30,43,0.5)] z-0" />
                   
                   {/* Person Cutout / Portrait in front of the red disk */}
-                  <div className="relative z-10 w-full h-full flex items-end justify-center" itemScope itemType="https://schema.org/Person">
+                  <div className="relative z-10 w-full h-full flex items-end justify-center" itemScope itemType="https://schema.org/Person" itemID="https://www.tbaonline.online/#founder">
                     <meta itemProp="name" content="Bikram Ghosh" />
                     <meta itemProp="alternateName" content="bik.ram737" />
                     <meta itemProp="jobTitle" content="Founder and Lead Web Developer at TECH BASE AXIS" />
                     <link itemProp="url" href="https://www.tbaonline.online/" />
+                    <link itemProp="sameAs" href="https://www.instagram.com/bik.ram737/" />
                     <img
                       src="/bikram-ghosh.jpg"
                       onError={(e) => {
                         e.currentTarget.onerror = null;
                         e.currentTarget.src = founderImage;
                       }}
-                      alt="Bikram Ghosh — Founder of TECH BASE AXIS, full-stack web developer serving Kolkata and West Bengal"
-                      title="Bikram Ghosh, TECH BASE AXIS"
+                      alt="Bikram Ghosh, founder of TECH BASE AXIS"
+                      title="Bikram Ghosh, founder of TECH BASE AXIS"
                       width={900}
                       height={1599}
                       itemProp="image"

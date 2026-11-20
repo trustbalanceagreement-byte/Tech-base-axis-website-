@@ -156,17 +156,27 @@ export const AboutSection: React.FC<AboutSectionProps> = ({
                       backfaceVisibility: 'hidden',
                       WebkitBackfaceVisibility: 'hidden',
                     }}
+                    itemScope
+                    itemType="https://schema.org/Person"
+                    itemID="https://www.tbaonline.online/#founder"
                   >
+                    <meta itemProp="name" content="Bikram Ghosh" />
+                    <meta itemProp="alternateName" content="bik.ram737" />
+                    <meta itemProp="jobTitle" content="Founder, TECH BASE AXIS" />
+                    <link itemProp="url" href="https://www.tbaonline.online/" />
+                    <link itemProp="sameAs" href="https://www.instagram.com/bik.ram737/" />
+
                     {/* Background Radial Glow */}
                     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent z-10" />
                     
                     {/* Founder Photo */}
                     <img
                       src={founderImage}
-                      alt="Bikram Ghosh, Founder of TECH BASE AXIS (TBA), full-stack web developer and digital systems architect"
-                      title="Bikram Ghosh — Founder of TECH BASE AXIS"
+                      alt="Bikram Ghosh, founder of TECH BASE AXIS, featured in the About section"
+                      title="Bikram Ghosh, founder of TECH BASE AXIS"
                       width={1086}
                       height={1448}
+                      itemProp="image"
                       loading="lazy"
                       decoding="async"
                       className="w-full h-full object-cover object-top filter grayscale contrast-125 brightness-95 group-hover:contrast-110 group-hover:brightness-100 transition-all duration-500"

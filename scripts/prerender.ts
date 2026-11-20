@@ -6,13 +6,63 @@ import { generateSitemapXml, SitemapImageEntry } from '../server/sitemapService'
 
 const dist = path.join(process.cwd(), 'dist');
 const base = 'https://www.tbaonline.online';
-const tpl = fs.readFileSync(path.join(dist, 'index.html'), 'utf-8');
+let tpl = fs.readFileSync(path.join(dist, 'index.html'), 'utf-8');
 
 const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 const setMeta = (html: string, attr: 'name' | 'property', key: string, value: string) =>
   html.replace(new RegExp(`(<meta ${attr}="${key}" content=")[^"]*(")`), `$1${esc(value)}$2`);
 
 const ld = (o: unknown) => `<script type="application/ld+json">${JSON.stringify(o)}</script>`;
+
+// Enrich #founder Person entity with the compiled About-section founder photo URL
+// so BOTH existing founder photographs are linked to https://www.tbaonline.online/#founder
+const assetsDirForGraph = path.join(dist, 'assets');
+if (fs.existsSync(assetsDirForGraph)) {
+  const aboutFounderAsset = fs
+    .readdirSync(assetsDirForGraph)
+    .find((f) => f.startsWith('bikram-ghosh-lead-architect-kolkata') && /\.(jpg|jpeg|png|webp)$/i.test(f));
+  if (aboutFounderAsset) {
+    const aboutFounderUrl = `${base}/assets/${aboutFounderAsset}`;
+    tpl = tpl.replace(
+      /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
+      (fullMatch, jsonRaw) => {
+        try {
+          const graphDoc = JSON.parse(jsonRaw);
+          if (Array.isArray(graphDoc?.['@graph'])) {
+            const aboutImageId = `${base}/#founder-about-image`;
+            const founderNode = graphDoc['@graph'].find((n: any) => n?.['@id'] === `${base}/#founder`);
+            if (founderNode) {
+              founderNode.image = [
+                { '@id': `${base}/#founder-image` },
+                { '@id': aboutImageId },
+              ];
+            }
+            const exists = graphDoc['@graph'].some((n: any) => n?.['@id'] === aboutImageId);
+            if (!exists) {
+              graphDoc['@graph'].push({
+                '@type': 'ImageObject',
+                '@id': aboutImageId,
+                url: aboutFounderUrl,
+                contentUrl: aboutFounderUrl,
+                width: 1086,
+                height: 1448,
+                encodingFormat: 'image/webp',
+                name: 'Bikram Ghosh, founder of TECH BASE AXIS, featured in the About section',
+                caption: 'Bikram Ghosh, founder of TECH BASE AXIS, featured in the About section',
+                about: { '@id': `${base}/#founder` },
+                copyrightHolder: { '@id': `${base}/#agency` },
+              });
+            }
+            return `<script type="application/ld+json">${JSON.stringify(graphDoc)}</script>`;
+          }
+        } catch {
+          // Leave original JSON-LD untouched on parse edge case
+        }
+        return fullMatch;
+      }
+    );
+  }
+}
 
 // Visible FAQs rendered on PackagesSection.tsx (eligible for FAQPage rich results)
 const PACKAGES_VISIBLE_FAQS = [
@@ -204,8 +254,8 @@ for (const key of pages) {
 const assetImageDescriptions: Array<{ prefix: string; title: string; caption: string }> = [
   {
     prefix: 'bikram-ghosh-lead-architect-kolkata',
-    title: 'Bikram Ghosh — Founder & Web Developer at TECH BASE AXIS',
-    caption: 'Bikram Ghosh, Founder of TECH BASE AXIS (TBA), full-stack web developer in Kolkata, West Bengal',
+    title: 'Bikram Ghosh, founder of TECH BASE AXIS, featured in the About section',
+    caption: 'Bikram Ghosh, founder of TECH BASE AXIS, featured in the About section',
   },
   {
     prefix: 'tech-base-axis-engineering-hq-kolkata',
