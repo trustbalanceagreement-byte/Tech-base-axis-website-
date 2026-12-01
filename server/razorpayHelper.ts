@@ -3,11 +3,34 @@ import crypto from 'crypto';
 
 /**
  * Razorpay credentials configuration
- * Uses environment variables with fallback to configured credentials
+ * Reads Live API credentials strictly from server environment variables.
  */
+export function getRazorpayCredentials() {
+  const serverKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+  const viteKeyId = (process.env.VITE_RAZORPAY_KEY_ID || '').trim();
+  const keyId = serverKeyId.startsWith('rzp_live_')
+    ? serverKeyId
+    : viteKeyId.startsWith('rzp_live_')
+      ? viteKeyId
+      : (serverKeyId || viteKeyId);
+  const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+  return { keyId, keySecret };
+}
+
 export function getRazorpayClient() {
-  const keyId = (process.env.RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TlUFOOJ7roz9IN').trim();
-  const keySecret = (process.env.RAZORPAY_KEY_SECRET || 'ipOiOlF2y0uaXffI57HMph4p').trim();
+  const { keyId, keySecret } = getRazorpayCredentials();
+
+  if (!keyId || !keySecret) {
+    throw new Error(
+      'Razorpay Live API credentials (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are not configured on the server.'
+    );
+  }
+
+  if (keyId.startsWith('rzp_test_')) {
+    throw new Error(
+      'Razorpay test keys are disabled. Please configure a Live Razorpay Key ID (rzp_live_...) in environment variables.'
+    );
+  }
 
   const client = new Razorpay({
     key_id: keyId,
@@ -49,6 +72,23 @@ export async function handleCreateRazorpayOrder(params: CreateOrderParams): Prom
       success: false,
       statusCode: 400,
       error: 'Invalid order amount: Minimum amount is 100 paise (₹1)'
+    };
+  }
+
+  const { keyId: envKeyId, keySecret: envKeySecret } = getRazorpayCredentials();
+  if (!envKeyId || !envKeySecret) {
+    return {
+      success: false,
+      statusCode: 503,
+      error: 'Razorpay Live payment gateway is not configured yet. Please add Live API credentials in environment settings or use Direct UPI QR.'
+    };
+  }
+
+  if (envKeyId.startsWith('rzp_test_')) {
+    return {
+      success: false,
+      statusCode: 400,
+      error: 'Razorpay test keys are disabled. Please configure a Live Razorpay Key ID (rzp_live_...) in environment settings.'
     };
   }
 
@@ -111,17 +151,24 @@ export async function handleCreateRazorpayOrder(params: CreateOrderParams): Prom
       }
     };
   } catch (err: any) {
-    console.error('[Razorpay Order Creation Error]:', err);
+    const rawDesc = String(err?.error?.description || err?.message || '');
+    const isAuthError =
+      err?.statusCode === 401 ||
+      (err?.error?.code === 'BAD_REQUEST_ERROR' && rawDesc.toLowerCase().includes('auth'));
 
-    // Auth failures
-    const statusCode = err?.statusCode === 401 || err?.error?.code === 'BAD_REQUEST_ERROR' && err?.error?.description?.includes('auth')
-      ? 401
-      : 500;
+    if (isAuthError) {
+      return {
+        success: false,
+        statusCode: 401,
+        error:
+          'Razorpay authentication failed: Please update RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in your environment settings to match your Live Razorpay keys, or use Direct UPI QR.'
+      };
+    }
 
     return {
       success: false,
-      statusCode,
-      error: err?.error?.description || err?.message || 'Failed to create Razorpay order'
+      statusCode: err?.statusCode && Number(err.statusCode) >= 400 ? Number(err.statusCode) : 500,
+      error: rawDesc || 'Failed to create Razorpay order'
     };
   }
 }
@@ -168,14 +215,23 @@ export function handleVerifyRazorpaySignature(params: VerifySignatureParams): Ve
     };
   }
 
-  const { keySecret } = getRazorpayClient();
+  const { keyId, keySecret } = getRazorpayCredentials();
 
   if (!keySecret) {
     return {
       success: false,
-      statusCode: 500,
+      statusCode: 503,
       verified: false,
-      error: 'Razorpay secret key is not configured on the server'
+      error: 'Razorpay Live secret key is not configured on the server'
+    };
+  }
+
+  if (keyId.startsWith('rzp_test_')) {
+    return {
+      success: false,
+      statusCode: 400,
+      verified: false,
+      error: 'Razorpay test keys are disabled. Live Razorpay key required for payment verification.'
     };
   }
 

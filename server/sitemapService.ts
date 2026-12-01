@@ -35,18 +35,18 @@ export function generateSitemapXml(
   const defaultHomeImages: SitemapImageEntry[] = [
     {
       loc: `${cleanBase}/bikram-ghosh.jpg`,
-      title: 'Bikram Ghosh — Founder of TECH BASE AXIS (TBA), Web Developer in West Bengal',
-      caption: 'Bikram Ghosh, Founder and Principal Full-Stack Web Developer at TECH BASE AXIS in Kolkata, West Bengal'
+      title: 'Bikram Ghosh, founder of TECH BASE AXIS',
+      caption: 'Bikram Ghosh, founder of TECH BASE AXIS'
+    },
+    {
+      loc: `${cleanBase}/bikram-ghosh-lead-architect-kolkata.webp`,
+      title: 'Bikram Ghosh, founder of TECH BASE AXIS, featured in the About section',
+      caption: 'Bikram Ghosh, founder of TECH BASE AXIS, featured in the About section'
     },
     {
       loc: `${cleanBase}/tab_logo.png`,
       title: 'TECH BASE AXIS (TBA) Official Brand Logo',
       caption: 'TECH BASE AXIS — Web Development, App Engineering & Digital Solutions Logo'
-    },
-    {
-      loc: `${cleanBase}/og-image.jpg`,
-      title: 'TECH BASE AXIS (TBA) — Web Development Company in West Bengal & Kolkata',
-      caption: 'TECH BASE AXIS by Bikram Ghosh — Custom Websites, Apps, E-Commerce & AI Automation'
     }
   ];
 

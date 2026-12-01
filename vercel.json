@@ -22,7 +22,7 @@
       ]
     },
     {
-      "source": "/(bikram-ghosh\\.jpg|og-image\\.jpg|tab_logo\\.png|tab_logo\\.webp|favicon\\.png|favicon\\.ico)",
+      "source": "/(bikram-ghosh\\.jpg|bikram-ghosh-lead-architect-kolkata\\.webp|og-image\\.jpg|tab_logo\\.png|tab_logo\\.webp|favicon\\.png|favicon\\.ico)",
       "headers": [
         {
           "key": "Cache-Control",

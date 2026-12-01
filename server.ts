@@ -489,6 +489,7 @@ Disallow: /api/
 User-agent: Googlebot-Image
 Allow: /
 Allow: /bikram-ghosh.jpg
+Allow: /bikram-ghosh-lead-architect-kolkata.webp
 Allow: /tab_logo.png
 Allow: /tab_logo.webp
 Allow: /og-image.jpg

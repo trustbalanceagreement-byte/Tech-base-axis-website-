@@ -165,13 +165,19 @@ export const AboutSection: React.FC<AboutSectionProps> = ({
                     <meta itemProp="jobTitle" content="Founder, TECH BASE AXIS" />
                     <link itemProp="url" href="https://www.tbaonline.online/" />
                     <link itemProp="sameAs" href="https://www.instagram.com/bik.ram737/" />
+                    <link itemProp="sameAs" href="https://www.linkedin.com/in/tech-base-axis-b19b30411" />
+                    <link itemProp="sameAs" href="https://www.facebook.com/share/14k5nbF6FpS/" />
 
                     {/* Background Radial Glow */}
                     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent z-10" />
                     
                     {/* Founder Photo */}
                     <img
-                      src={founderImage}
+                      src="/bikram-ghosh-lead-architect-kolkata.webp"
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = founderImage;
+                      }}
                       alt="Bikram Ghosh, founder of TECH BASE AXIS, featured in the About section"
                       title="Bikram Ghosh, founder of TECH BASE AXIS"
                       width={1086}

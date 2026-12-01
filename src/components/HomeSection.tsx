@@ -154,6 +154,8 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                       <meta itemProp="jobTitle" content="Founder and Web Developer at TECH BASE AXIS" />
                       <link itemProp="url" href="https://www.tbaonline.online/" />
                       <link itemProp="sameAs" href="https://www.instagram.com/bik.ram737/" />
+                      <link itemProp="sameAs" href="https://www.linkedin.com/in/tech-base-axis-b19b30411" />
+                      <link itemProp="sameAs" href="https://www.facebook.com/share/14k5nbF6FpS/" />
                       <img
                         src="/bikram-ghosh.jpg"
                         onError={(e) => {
@@ -238,6 +240,8 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                     <meta itemProp="jobTitle" content="Founder and Lead Web Developer at TECH BASE AXIS" />
                     <link itemProp="url" href="https://www.tbaonline.online/" />
                     <link itemProp="sameAs" href="https://www.instagram.com/bik.ram737/" />
+                    <link itemProp="sameAs" href="https://www.linkedin.com/in/tech-base-axis-b19b30411" />
+                    <link itemProp="sameAs" href="https://www.facebook.com/share/14k5nbF6FpS/" />
                     <img
                       src="/bikram-ghosh.jpg"
                       onError={(e) => {

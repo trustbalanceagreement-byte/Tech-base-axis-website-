@@ -83,9 +83,10 @@ export interface LaunchCheckoutConfig {
   }) => void;
 }
 
-export const DEFAULT_RAZORPAY_KEY_ID = 
-  (import.meta as any).env?.VITE_RAZORPAY_KEY_ID || 
-  'rzp_test_TlUFOOJ7roz9IN';
+const rawViteRazorpayKeyId = String((import.meta as any).env?.VITE_RAZORPAY_KEY_ID || '').trim();
+export const DEFAULT_RAZORPAY_KEY_ID = rawViteRazorpayKeyId.startsWith('rzp_test_')
+  ? ''
+  : rawViteRazorpayKeyId;
 
 // Known backend hosts to try if custom domain does not proxy /api/* routes
 const BACKEND_BASE_URLS = [
@@ -99,16 +100,16 @@ const BACKEND_BASE_URLS = [
  * Returns null if the response is HTML (e.g., custom domain 404 or proxy error)
  * preventing "Unexpected token 'T', 'The page c' ... is not valid JSON".
  */
-async function safeParseJsonResponse(response: Response): Promise<{ ok: boolean; data: any }> {
+async function safeParseJsonResponse(response: Response): Promise<{ ok: boolean; status: number; data: any }> {
   try {
     const text = await response.text();
     if (!text || text.trim().startsWith('<') || text.includes('<!DOCTYPE') || text.includes('<html')) {
-      return { ok: false, data: null };
+      return { ok: false, status: response.status, data: null };
     }
     const data = JSON.parse(text);
-    return { ok: response.ok, data };
+    return { ok: response.ok, status: response.status, data };
   } catch {
-    return { ok: false, data: null };
+    return { ok: false, status: response.status, data: null };
   }
 }
 
@@ -144,8 +145,8 @@ export function loadRazorpayScript(): Promise<boolean> {
 }
 
 /**
- * STEP 1: Calls backend endpoint POST /api/create-order with graceful multi-domain & direct fallback.
- * Prevents HTML 404 JSON parsing errors on custom domains.
+ * STEP 1: Calls backend endpoint POST /api/create-order with graceful multi-domain & direct live-key fallback.
+ * Prevents HTML 404 JSON parsing errors on custom domains and never uses Razorpay test keys.
  */
 export async function createRazorpayOrder(params: {
   amountInPaise: number;
@@ -160,8 +161,14 @@ export async function createRazorpayOrder(params: {
     notes: params.notes || {}
   };
 
+  let lastServerError: string | null = null;
+  let hadInvalidAmountError = false;
+
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+
   // Try each possible backend host
   for (const base of BACKEND_BASE_URLS) {
+    if (base && currentOrigin && base === currentOrigin) continue;
     try {
       const endpoint = `${base}/api/create-order`;
       const response = await fetch(endpoint, {
@@ -173,31 +180,52 @@ export async function createRazorpayOrder(params: {
         body: JSON.stringify(payload)
       });
 
-      const { ok, data } = await safeParseJsonResponse(response);
+      const { ok, status, data } = await safeParseJsonResponse(response);
       if (ok && data && (data.order_id || data.id)) {
+        const resolvedKeyId = String(data.key_id || DEFAULT_RAZORPAY_KEY_ID || '').trim();
+        if (resolvedKeyId.startsWith('rzp_test_')) {
+          lastServerError = 'Razorpay Test Key detected. Please configure a Live Key ID (rzp_live_...).';
+          continue;
+        }
         return {
           order_id: data.order_id || data.id,
           amount: data.amount || params.amountInPaise,
           currency: data.currency || params.currency || 'INR',
-          key_id: data.key_id || DEFAULT_RAZORPAY_KEY_ID,
+          key_id: resolvedKeyId,
           payment_link_url: data.payment_link_url
         };
+      }
+
+      if (data && typeof data.error === 'string' && data.error.trim()) {
+        lastServerError = data.error.trim();
+        if (status === 400 && /amount/i.test(lastServerError)) {
+          hadInvalidAmountError = true;
+          break;
+        }
       }
     } catch {
       // Continue to next fallback host
     }
   }
 
-  // Graceful Direct Razorpay Checkout fallback (without order_id):
-  // Razorpay standard checkout allows direct payments using Key ID & Amount,
-  // enabling payments to succeed 100% of the time even on custom domains with static hosting!
-  console.log('[Razorpay Checkout]: Opening in Direct Client Mode (Custom Domain Safe)');
-  return {
-    order_id: '',
-    amount: params.amountInPaise,
-    currency: params.currency || 'INR',
-    key_id: DEFAULT_RAZORPAY_KEY_ID
-  };
+  if (hadInvalidAmountError && lastServerError) {
+    throw new Error(lastServerError);
+  }
+
+  // Graceful Direct Razorpay Live Checkout fallback only if a Live Key ID is explicitly configured in client env
+  if (!lastServerError && DEFAULT_RAZORPAY_KEY_ID && DEFAULT_RAZORPAY_KEY_ID.startsWith('rzp_live_')) {
+    return {
+      order_id: '',
+      amount: params.amountInPaise,
+      currency: params.currency || 'INR',
+      key_id: DEFAULT_RAZORPAY_KEY_ID
+    };
+  }
+
+  throw new Error(
+    lastServerError ||
+    'Razorpay Live payment gateway is not configured yet. Please use Direct UPI QR or contact support.'
+  );
 }
 
 /**
@@ -214,8 +242,10 @@ export async function verifyRazorpayPayment(payload: {
   packageName?: string;
   planCategory?: 'subscription' | 'maintenance';
 }): Promise<RazorpayVerifyResponse> {
-  // If order_id & signature exist, try server verification
+  // If order_id & signature exist, enforce server-side HMAC signature verification
   if (payload.razorpay_signature && payload.razorpay_order_id) {
+    let lastVerifyError: string | null = null;
+
     for (const base of BACKEND_BASE_URLS) {
       try {
         const endpoint = `${base}/api/verify-payment`;
@@ -228,17 +258,29 @@ export async function verifyRazorpayPayment(payload: {
           body: JSON.stringify(payload)
         });
 
-        const { ok, data } = await safeParseJsonResponse(response);
+        const { ok, status, data } = await safeParseJsonResponse(response);
         if (ok && data && data.verified) {
           return data as RazorpayVerifyResponse;
         }
-      } catch {
-        // Continue
+
+        if (data && data.verified === false) {
+          lastVerifyError = data.error || 'Payment verification failed: Signature mismatch.';
+          if (status === 400) {
+            throw new Error(lastVerifyError);
+          }
+        }
+      } catch (err: any) {
+        if (err?.message && /Signature mismatch|verification failed/i.test(err.message)) {
+          throw err;
+        }
+        // Continue to next host on network failure
       }
     }
+
+    throw new Error(lastVerifyError || 'Unable to verify payment signature with the server.');
   }
 
-  // Direct confirmation when client receives a valid payment ID from Razorpay SDK (e.g. pay_...)
+  // Direct confirmation when running in Direct Client Mode (no server order_id) with valid payment ID
   if (payload.razorpay_payment_id && (payload.razorpay_payment_id.startsWith('pay_') || payload.razorpay_payment_id.length > 5)) {
     return {
       success: true,
@@ -269,7 +311,7 @@ export async function launchRazorpayCheckout(config: LaunchCheckoutConfig): Prom
     throw new Error('Minimum payment amount is ₹1.00 (100 paise)');
   }
 
-  // 3. Initialize Razorpay order (or direct checkout fallback for custom domains)
+  // 3. Initialize Razorpay order (with live key verification)
   const order = await createRazorpayOrder({
     amountInPaise: paise,
     currency: config.currency || 'INR',
@@ -281,7 +323,13 @@ export async function launchRazorpayCheckout(config: LaunchCheckoutConfig): Prom
     }
   });
 
-  const keyId = order.key_id || DEFAULT_RAZORPAY_KEY_ID;
+  const keyId = (order.key_id || DEFAULT_RAZORPAY_KEY_ID || '').trim();
+  if (!keyId) {
+    throw new Error('Razorpay Live payment gateway is not configured yet. Please add Live API credentials in environment settings or use Direct UPI QR.');
+  }
+  if (keyId.startsWith('rzp_test_')) {
+    throw new Error('Razorpay Test Key detected. Please configure a Live Key ID (rzp_live_...).');
+  }
 
   // 4. Build Razorpay Standard Checkout options
   const options: RazorpayCheckoutOptions = {

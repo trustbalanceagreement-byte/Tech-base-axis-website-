@@ -219,11 +219,16 @@ export function useSectionSEO(activeSection: NavSection) {
     setOrUpdateMeta('property', 'og:description', config.ogDescription);
     setOrUpdateMeta('property', 'og:url', config.ogUrl);
     setOrUpdateMeta('property', 'og:site_name', 'TECH BASE AXIS');
+    setOrUpdateMeta('property', 'og:image', 'https://www.tbaonline.online/bikram-ghosh.jpg');
+    setOrUpdateMeta('property', 'og:image:alt', 'Bikram Ghosh, founder of TECH BASE AXIS');
 
-    // Update Twitter card metadata
+    // Update Twitter card & thumbnail metadata
+    setOrUpdateMeta('name', 'thumbnail', 'https://www.tbaonline.online/bikram-ghosh.jpg');
     setOrUpdateMeta('name', 'twitter:title', config.ogTitle);
     setOrUpdateMeta('name', 'twitter:description', config.ogDescription);
     setOrUpdateMeta('name', 'twitter:url', config.ogUrl);
+    setOrUpdateMeta('name', 'twitter:image', 'https://www.tbaonline.online/bikram-ghosh.jpg');
+    setOrUpdateMeta('name', 'twitter:image:alt', 'Bikram Ghosh, founder of TECH BASE AXIS');
 
     // Update canonical link
     let canonical = document.querySelector('link[rel="canonical"]');
