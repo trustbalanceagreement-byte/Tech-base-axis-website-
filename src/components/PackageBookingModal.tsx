@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { NavSection, ClientInquiry } from '../types';
 import { UpiPaymentModal, PaymentOrderData } from './UpiPaymentModal';
 import { launchRazorpayCheckout } from '../services/razorpayService';
@@ -169,6 +170,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       setEmail('');
       setPhone('');
       setNotes('');
+      requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
     }
   }, [isOpen]);
 
@@ -427,10 +429,10 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
     setPaymentOrder(orderData);
   };
 
-  return (
+  const modalContent = (
     <div
       ref={scrollRef}
-      className="fixed inset-0 z-50 bg-[#0b0c10] overflow-y-auto overscroll-contain animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100] bg-[#0b0c10] overflow-y-auto overscroll-contain animate-in fade-in duration-200"
     >
       {/* Ambient crimson glow */}
       <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[28rem] max-w-full h-48 bg-[#e61e2b]/15 rounded-full blur-[90px]" />
@@ -637,7 +639,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
                     required
                     value={clientName}
                     onChange={(e) => setClientName(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950/90 border border-neutral-800 focus:border-[#e61e2b] focus:ring-1 focus:ring-[#e61e2b]/40 focus:outline-none text-xs sm:text-sm text-white transition-colors font-mono"
+                    className="w-full px-3.5 py-2.5 leading-normal rounded-xl bg-neutral-950/90 border border-neutral-800 focus:border-[#e61e2b] focus:ring-1 focus:ring-[#e61e2b]/40 focus:outline-none text-xs sm:text-sm text-white transition-colors font-mono"
                   />
                 </div>
 
@@ -650,7 +652,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950/90 border border-neutral-800 focus:border-[#e61e2b] focus:ring-1 focus:ring-[#e61e2b]/40 focus:outline-none text-xs sm:text-sm text-white transition-colors font-mono"
+                    className="w-full px-3.5 py-2.5 leading-normal rounded-xl bg-neutral-950/90 border border-neutral-800 focus:border-[#e61e2b] focus:ring-1 focus:ring-[#e61e2b]/40 focus:outline-none text-xs sm:text-sm text-white transition-colors font-mono"
                   />
                 </div>
               </div>
@@ -664,7 +666,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950/90 border border-neutral-800 focus:border-[#e61e2b] focus:ring-1 focus:ring-[#e61e2b]/40 focus:outline-none text-xs sm:text-sm text-white transition-colors font-mono"
+                    className="w-full px-3.5 py-2.5 leading-normal rounded-xl bg-neutral-950/90 border border-neutral-800 focus:border-[#e61e2b] focus:ring-1 focus:ring-[#e61e2b]/40 focus:outline-none text-xs sm:text-sm text-white transition-colors font-mono"
                   />
                 </div>
 
@@ -676,7 +678,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
                     type="text"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-950/90 border border-neutral-800 focus:border-[#e61e2b] focus:ring-1 focus:ring-[#e61e2b]/40 focus:outline-none text-xs sm:text-sm text-white transition-colors font-mono"
+                    className="w-full px-3.5 py-2.5 leading-normal rounded-xl bg-neutral-950/90 border border-neutral-800 focus:border-[#e61e2b] focus:ring-1 focus:ring-[#e61e2b]/40 focus:outline-none text-xs sm:text-sm text-white transition-colors font-mono"
                   />
                 </div>
               </div>
@@ -776,7 +778,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
                       ) : (
                         <>
                           <CreditCard className="w-4 h-4" />
-                          <span>Pay with Razorpay</span>
+                          <span>Pay Now</span>
                           <span className="text-[10px] uppercase font-normal bg-black/40 px-1.5 py-0.5 rounded border border-white/10 text-emerald-300 flex items-center gap-1">
                             <ShieldCheck className="w-3 h-3 text-emerald-400" />
                             Cards &amp; UPI
@@ -793,17 +795,6 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
                       className="py-3 px-5 rounded-xl font-mono font-bold text-white text-xs sm:text-sm bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 border border-red-500/40 shadow-[0_4px_25px_rgba(230,30,43,0.45)] transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <span>Book Now</span>
-                    </button>
-
-                    {/* Secondary Button: Manual UPI QR / Transfer */}
-                    <button
-                      id="confirm-booking-btn"
-                      type="submit"
-                      disabled={isProcessingRazorpay}
-                      className="py-3 px-4 rounded-xl font-mono text-neutral-300 hover:text-white text-xs font-semibold bg-neutral-900/90 hover:bg-neutral-800 border border-neutral-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                      title="Direct UPI QR scan"
-                    >
-                      <span>Direct UPI QR</span>
                     </button>
                   </div>
                 </div>
@@ -938,4 +929,6 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

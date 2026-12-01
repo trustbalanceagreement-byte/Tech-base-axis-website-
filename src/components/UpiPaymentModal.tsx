@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { motion, AnimatePresence } from 'motion/react';
 import { dispatchNotifyAdmin, verifyPaymentWithFallback } from '../utils/notifyAdminClient';
@@ -433,9 +434,9 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
     onClose();
   };
 
-  return (
+  const modalContent = (
     <div 
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200"
+      className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
       aria-labelledby="payment-modal-title"
@@ -1038,4 +1039,6 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
