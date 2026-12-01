@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { motion } from 'motion/react';
 import { NavSection, ClientInquiry } from '../types';
 import { UpiPaymentModal, PaymentOrderData } from './UpiPaymentModal';
 import { launchRazorpayCheckout } from '../services/razorpayService';
@@ -7,7 +8,6 @@ import { useAddOnPrices } from '../data/addOnData';
 import { dispatchNotifyAdmin } from '../utils/notifyAdminClient';
 import { 
   X, 
-  CheckCircle2, 
   CreditCard, 
   ShieldCheck, 
   Gem, 
@@ -173,6 +173,13 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
     }
   }, [isOpen]);
+
+  // Ensure confirmation animation is visible at the top immediately after payment completes
+  useEffect(() => {
+    if (confirmedInquiry) {
+      requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' }));
+    }
+  }, [confirmedInquiry]);
 
   if (!isOpen || !plan) return null;
 
@@ -484,101 +491,304 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
         </div>
 
         {confirmedInquiry ? (
-          /* STATE: BOOKING CONFIRMED SCREEN */
-          <div className="text-center py-5 space-y-6 animate-in zoom-in-95 duration-200">
-            <div className="w-16 h-16 rounded-2xl bg-red-950/60 border border-red-600/50 text-[#ff4d5a] flex items-center justify-center mx-auto shadow-lg shadow-red-600/25">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
+          /* STATE: BOOKING / PAYMENT CONFIRMED SCREEN */
+          (() => {
+            const isPaid = confirmedInquiry.paymentStatus === 'paid';
+            const particleAngles = [0, 45, 90, 135, 180, 225, 270, 315];
 
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono bg-red-950/70 text-red-300 border border-red-600/40">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#e61e2b]" />
-                <span>BOOKING REGISTERED &amp; LOGGED</span>
-              </div>
-              <h3 className="text-2xl font-bold text-white tracking-tight">
-                Package Booking Confirmed!
-              </h3>
-              <p className="text-sm text-neutral-300 max-w-sm mx-auto leading-relaxed">
-                Thank you, <span className="text-white font-semibold">{confirmedInquiry.clientName}</span>. Your booking for <span className="text-[#ff4d5a] font-semibold">{plan.name}</span> with configured add-ons has been saved.
-              </p>
-            </div>
-
-            {/* Booking Details Card */}
-            <div className="p-4 rounded-xl bg-neutral-900/80 border border-neutral-800 text-left space-y-2.5 text-xs font-mono">
-              <div className="flex justify-between items-center text-neutral-400">
-                <span>Reference ID:</span>
-                <span className="text-[#e61e2b] font-bold">#{confirmedInquiry.id}</span>
-              </div>
-              <div className="flex justify-between items-center text-neutral-400">
-                <span>Package Plan:</span>
-                <span className="text-white font-semibold">{plan.name}</span>
-              </div>
-              <div className="flex justify-between items-center text-neutral-400">
-                <span>Base Package:</span>
-                <span className="text-neutral-200">₹{basePrice.toLocaleString('en-IN')}</span>
-              </div>
-
-              {selectedAddOns.length > 0 && (
-                <div className="pt-1.5 pb-1 border-t border-neutral-800/80">
-                  <div className="flex justify-between items-center text-neutral-400 mb-1.5">
-                    <span>Selected Add-ons ({selectedAddOns.length}):</span>
-                    <span className="text-[#ff4d5a] font-semibold">+₹{addOnsTotal.toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 mt-1">
-                    {selectedAddOns.map((item) => (
-                      <span key={item.id} className="px-2 py-0.5 rounded text-[11px] bg-red-950/50 text-red-300 border border-red-600/30 flex items-center gap-1">
-                        <span className="text-[#e61e2b]">✓</span> {item.name}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex justify-between items-center text-white pt-2 border-t border-neutral-800 font-bold text-sm">
-                <span>Total Investment:</span>
-                <span className="text-[#ff4d5a]">₹{totalPrice.toLocaleString('en-IN')} {plan.period}</span>
-              </div>
-
-              <div className="flex justify-between items-center text-neutral-400 pt-1 border-t border-neutral-800">
-                <span>Client Email:</span>
-                <span className="text-neutral-200">{confirmedInquiry.email}</span>
-              </div>
-              {confirmedInquiry.paymentId && (
-                <div className="flex justify-between items-center text-emerald-400 pt-1 border-t border-neutral-800">
-                  <span>Razorpay Payment ID:</span>
-                  <span className="font-bold font-mono text-emerald-300">{confirmedInquiry.paymentId}</span>
-                </div>
-              )}
-              {confirmedInquiry.paymentMethod && (
-                <div className="flex justify-between items-center text-neutral-400">
-                  <span>Payment Gateway:</span>
-                  <span className="text-white font-semibold">{confirmedInquiry.paymentMethod}</span>
-                </div>
-              )}
-              <div className="flex justify-between items-center text-neutral-400">
-                <span>System Status:</span>
-                <span className="text-emerald-400 font-bold flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  {confirmedInquiry.paymentStatus === 'paid' ? 'Payment Verified & Confirmed' : 'Active in Client Inquiries'}
-                </span>
-              </div>
-            </div>
-
-            <p className="text-xs text-neutral-400 font-mono">
-              A high-priority alert has been dispatched to Bikram Ghosh. Feasibility review and kickoff details will be sent to your email.
-            </p>
-
-            {/* Action Buttons */}
-            <div className="flex items-center justify-center pt-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-full sm:w-auto px-7 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-mono text-xs font-semibold transition-colors cursor-pointer active:scale-95 shadow-sm"
+            return (
+              <motion.div
+                key={confirmedInquiry.id}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.25 }}
+                className="text-center py-5 space-y-6"
               >
-                Done
-              </button>
-            </div>
-          </div>
+                {/* Animated Payment Confirmation Seal + Motion Particles */}
+                <div className="relative flex items-center justify-center w-28 h-28 mx-auto">
+                  {/* Ambient Breathing Halo */}
+                  <motion.div
+                    initial={{ scale: 0.6, opacity: 0 }}
+                    animate={{
+                      scale: [0.92, 1.22, 0.96],
+                      opacity: [0.4, 0.72, 0.4],
+                    }}
+                    transition={{
+                      duration: 2.8,
+                      repeat: Infinity,
+                      ease: 'easeInOut',
+                    }}
+                    className={`absolute inset-2 rounded-full blur-xl pointer-events-none ${
+                      isPaid ? 'bg-emerald-500/30' : 'bg-[#e61e2b]/30'
+                    }`}
+                  />
+
+                  {/* Expanding Shockwave Ripple 1 */}
+                  <motion.div
+                    initial={{ scale: 0.6, opacity: 0.9 }}
+                    animate={{ scale: 1.95, opacity: 0 }}
+                    transition={{ duration: 1.25, ease: [0.16, 1, 0.3, 1] }}
+                    className={`absolute inset-3 rounded-2xl border-2 pointer-events-none ${
+                      isPaid ? 'border-emerald-400/70' : 'border-red-500/70'
+                    }`}
+                  />
+
+                  {/* Repeating Subtle Radar Pulse */}
+                  <motion.div
+                    initial={{ scale: 0.8, opacity: 0 }}
+                    animate={{ scale: [0.85, 1.75], opacity: [0.55, 0] }}
+                    transition={{
+                      duration: 1.8,
+                      delay: 0.45,
+                      repeat: Infinity,
+                      repeatDelay: 1.2,
+                      ease: 'easeOut',
+                    }}
+                    className={`absolute inset-4 rounded-2xl border pointer-events-none ${
+                      isPaid ? 'border-emerald-400/50' : 'border-red-500/50'
+                    }`}
+                  />
+
+                  {/* Celebratory Radial Motion Particles */}
+                  {particleAngles.map((deg, idx) => {
+                    const rad = (deg * Math.PI) / 180;
+                    const dist = idx % 2 === 0 ? 54 : 44;
+                    return (
+                      <motion.span
+                        key={deg}
+                        initial={{ x: 0, y: 0, scale: 0, opacity: 0 }}
+                        animate={{
+                          x: Math.cos(rad) * dist,
+                          y: Math.sin(rad) * dist,
+                          scale: [0, 1.2, 0],
+                          opacity: [0, 1, 0],
+                        }}
+                        transition={{
+                          duration: 0.85,
+                          delay: 0.14 + idx * 0.025,
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        className={`absolute w-1.5 h-1.5 rounded-full pointer-events-none ${
+                          isPaid
+                            ? idx % 2 === 0
+                              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+                              : 'bg-[#ff4d5a] shadow-[0_0_8px_rgba(255,77,90,0.9)]'
+                            : 'bg-[#ff4d5a] shadow-[0_0_8px_rgba(255,77,90,0.9)]'
+                        }`}
+                      />
+                    );
+                  })}
+
+                  {/* Spring Verification Seal with Shimmer & Hand-Drawn Checkmark */}
+                  <motion.div
+                    initial={{ scale: 0.25, rotate: -18, opacity: 0 }}
+                    animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                    transition={{
+                      type: 'spring',
+                      stiffness: 280,
+                      damping: 16,
+                      mass: 0.9,
+                    }}
+                    className={`relative overflow-hidden w-20 h-20 rounded-2xl border flex items-center justify-center shadow-2xl ${
+                      isPaid
+                        ? 'bg-gradient-to-br from-emerald-950/90 via-neutral-950 to-emerald-900/40 border-emerald-500/60 text-emerald-400 shadow-emerald-500/25'
+                        : 'bg-gradient-to-br from-red-950/80 via-neutral-950 to-red-900/40 border-red-600/50 text-[#ff4d5a] shadow-red-600/25'
+                    }`}
+                  >
+                    {/* Specular Diagonal Shimmer */}
+                    <motion.div
+                      initial={{ x: '-140%' }}
+                      animate={{ x: '240%' }}
+                      transition={{
+                        duration: 0.85,
+                        delay: 0.45,
+                        repeat: Infinity,
+                        repeatDelay: 3.5,
+                        ease: 'easeInOut',
+                      }}
+                      className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/20 to-transparent -skew-x-12"
+                    />
+
+                    {/* Animated Checkmark SVG */}
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      className="w-10 h-10 relative z-10"
+                      aria-hidden="true"
+                    >
+                      <motion.circle
+                        cx="12"
+                        cy="12"
+                        r="9.5"
+                        stroke="currentColor"
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                        initial={{ pathLength: 0, opacity: 0.3 }}
+                        animate={{ pathLength: 1, opacity: 1 }}
+                        transition={{ duration: 0.5, delay: 0.12, ease: 'easeOut' }}
+                      />
+                      <motion.path
+                        d="M8.5 12.4L10.9 14.8L15.8 9.6"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        initial={{ pathLength: 0, opacity: 0 }}
+                        animate={{ pathLength: 1, opacity: 1 }}
+                        transition={{
+                          duration: 0.42,
+                          delay: 0.34,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
+                      />
+                    </svg>
+                  </motion.div>
+                </div>
+
+                {/* Staggered Status Pill, Title & Description */}
+                <div className="space-y-2.5">
+                  <motion.div
+                    initial={{ opacity: 0, y: 12, scale: 0.92 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ duration: 0.4, delay: 0.24, ease: 'easeOut' }}
+                    className={`inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-mono border ${
+                      isPaid
+                        ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]'
+                        : 'bg-red-950/70 text-red-300 border-red-600/40'
+                    }`}
+                  >
+                    <span className="relative flex h-2 w-2">
+                      <span
+                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                          isPaid ? 'bg-emerald-400' : 'bg-[#e61e2b]'
+                        }`}
+                      />
+                      <span
+                        className={`relative inline-flex rounded-full h-2 w-2 ${
+                          isPaid ? 'bg-emerald-400' : 'bg-[#e61e2b]'
+                        }`}
+                      />
+                    </span>
+                    <ShieldCheck
+                      className={`w-3.5 h-3.5 ${isPaid ? 'text-emerald-400' : 'text-[#e61e2b]'}`}
+                    />
+                    <span>
+                      {isPaid ? 'PAYMENT CONFIRMED & VERIFIED' : 'BOOKING REGISTERED & LOGGED'}
+                    </span>
+                  </motion.div>
+
+                  <motion.h3
+                    initial={{ opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.45, delay: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                    className="text-2xl sm:text-3xl font-bold text-white tracking-tight"
+                  >
+                    {isPaid ? 'Payment Confirmed!' : 'Package Booking Confirmed!'}
+                  </motion.h3>
+
+                  <motion.p
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.45, delay: 0.4 }}
+                    className="text-sm text-neutral-300 max-w-sm mx-auto leading-relaxed"
+                  >
+                    Thank you, <span className="text-white font-semibold">{confirmedInquiry.clientName}</span>. Your {isPaid ? 'payment & booking' : 'booking'} for <span className="text-[#ff4d5a] font-semibold">{plan.name}</span> with configured add-ons has been saved.
+                  </motion.p>
+                </div>
+
+                {/* Booking Details Card */}
+                <motion.div
+                  initial={{ opacity: 0, y: 20, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ duration: 0.45, delay: 0.48, ease: [0.22, 1, 0.36, 1] }}
+                  className="p-4 rounded-xl bg-neutral-900/80 border border-neutral-800 text-left space-y-2.5 text-xs font-mono"
+                >
+                  <div className="flex justify-between items-center text-neutral-400">
+                    <span>Reference ID:</span>
+                    <span className="text-[#e61e2b] font-bold">#{confirmedInquiry.id}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-neutral-400">
+                    <span>Package Plan:</span>
+                    <span className="text-white font-semibold">{plan.name}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-neutral-400">
+                    <span>Base Package:</span>
+                    <span className="text-neutral-200">₹{basePrice.toLocaleString('en-IN')}</span>
+                  </div>
+
+                  {selectedAddOns.length > 0 && (
+                    <div className="pt-1.5 pb-1 border-t border-neutral-800/80">
+                      <div className="flex justify-between items-center text-neutral-400 mb-1.5">
+                        <span>Selected Add-ons ({selectedAddOns.length}):</span>
+                        <span className="text-[#ff4d5a] font-semibold">+₹{addOnsTotal.toLocaleString('en-IN')}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 mt-1">
+                        {selectedAddOns.map((item) => (
+                          <span key={item.id} className="px-2 py-0.5 rounded text-[11px] bg-red-950/50 text-red-300 border border-red-600/30 flex items-center gap-1">
+                            <span className="text-[#e61e2b]">✓</span> {item.name}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-between items-center text-white pt-2 border-t border-neutral-800 font-bold text-sm">
+                    <span>Total Investment:</span>
+                    <span className="text-[#ff4d5a]">₹{totalPrice.toLocaleString('en-IN')} {plan.period}</span>
+                  </div>
+
+                  <div className="flex justify-between items-center text-neutral-400 pt-1 border-t border-neutral-800">
+                    <span>Client Email:</span>
+                    <span className="text-neutral-200">{confirmedInquiry.email}</span>
+                  </div>
+                  {confirmedInquiry.paymentId && (
+                    <div className="flex justify-between items-center text-emerald-400 pt-1 border-t border-neutral-800">
+                      <span>Razorpay Payment ID:</span>
+                      <span className="font-bold font-mono text-emerald-300">{confirmedInquiry.paymentId}</span>
+                    </div>
+                  )}
+                  {confirmedInquiry.paymentMethod && (
+                    <div className="flex justify-between items-center text-neutral-400">
+                      <span>Payment Gateway:</span>
+                      <span className="text-white font-semibold">{confirmedInquiry.paymentMethod}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-center text-neutral-400">
+                    <span>System Status:</span>
+                    <span className="text-emerald-400 font-bold flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                      {confirmedInquiry.paymentStatus === 'paid' ? 'Payment Verified & Confirmed' : 'Active in Client Inquiries'}
+                    </span>
+                  </div>
+                </motion.div>
+
+                <motion.p
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4, delay: 0.56 }}
+                  className="text-xs text-neutral-400 font-mono"
+                >
+                  A high-priority alert has been dispatched to Bikram Ghosh. Feasibility review and kickoff details will be sent to your email.
+                </motion.p>
+
+                {/* Action Buttons */}
+                <motion.div
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4, delay: 0.62 }}
+                  className="flex items-center justify-center pt-2"
+                >
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-full sm:w-auto px-7 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-mono text-xs font-semibold transition-colors cursor-pointer active:scale-95 shadow-sm"
+                  >
+                    Done
+                  </button>
+                </motion.div>
+              </motion.div>
+            );
+          })()
         ) : (
           /* STATE: ADD-ONS CUSTOMIZATION & CONFIRM BOOKING */
           <div className="space-y-4">

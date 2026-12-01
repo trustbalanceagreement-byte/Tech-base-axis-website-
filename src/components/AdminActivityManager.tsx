@@ -255,12 +255,12 @@ export const AdminActivityManager: React.FC<AdminActivityManagerProps> = () => {
       </div>
 
       {/* ===================================================
-          2. CIRCLED TAB NAVIGATION BAR (ALL PLAYERS | ACTIVE | OFFLINE)
+          2. CIRCLED TAB NAVIGATION BAR (ALL USER | ACTIVE | OFFLINE)
           =================================================== */}
       <div className="bg-white rounded-3xl p-3 sm:p-4 text-black shadow-2xl space-y-3">
         {/* The 3 Tabs */}
         <div className="grid grid-cols-3 gap-2">
-          {/* TAB 1: ALL PLAYERS */}
+          {/* TAB 1: ALL USER */}
           <button
             type="button"
             onClick={() => setActiveTab('all')}
@@ -270,7 +270,7 @@ export const AdminActivityManager: React.FC<AdminActivityManagerProps> = () => {
                 : 'bg-transparent text-neutral-700 hover:text-black hover:bg-neutral-100'
             }`}
           >
-            <span>ALL PLAYERS</span>
+            <span>ALL USER</span>
             <span className="font-mono text-xs opacity-90">({totalUsersCount})</span>
           </button>
 
