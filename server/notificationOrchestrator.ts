@@ -44,7 +44,8 @@ export const ALLOWED_EVENT_TYPES = new Set([
   'proposal_accepted',
   'revision_request',
   'support_request',
-  'review_submitted'
+  'review_submitted',
+  'credo_technology_booking'
 ]);
 
 export interface NotificationDeliveryRecord {
@@ -252,6 +253,12 @@ function buildPushSummary(event: AdminNotificationEvent): { title: string; body:
         body: `${name} completed payment for ${pkg}.`,
         deepLink: '/admin?tab=plans'
       };
+    case 'credo_technology_booking':
+      return {
+        title: '⚙️ Credo Tech Booking Confirmed',
+        body: `${name} booked ${pkg} via Credo Tech.`,
+        deepLink: '/admin?tab=credo'
+      };
     case 'contact_enquiry':
     case 'inquiry_message':
     default:
@@ -383,13 +390,15 @@ export async function dispatchAdminNotification(rawEvent: any): Promise<Dispatch
   inFlightKeys.add(idempotencyKey);
 
   try {
-    // Preserve existing local/server inquiry and recent-notification storage
+    // Preserve existing local/server inquiry and recent-notification storage (skip general inquiries for Credo Tech isolation)
     try {
       recordRecentNotification(event);
     } catch (_) {}
-    try {
-      recordInquiryFromNotification(event);
-    } catch (_) {}
+    if (event.eventType !== 'credo_technology_booking') {
+      try {
+        recordInquiryFromNotification(event);
+      } catch (_) {}
+    }
 
     const pushSummary = buildPushSummary(event);
 

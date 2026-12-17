@@ -1,5 +1,38 @@
 [
   {
+    "timestamp": "2026-12-17T17:40:00.036Z",
+    "action": "credo_confirmation_deleted",
+    "actorEmail": "smoke-test",
+    "eventId": "CREDO-TEST-999",
+    "status": "success"
+  },
+  {
+    "timestamp": "2026-12-17T17:39:59.990Z",
+    "action": "credo_webhook_confirmed",
+    "eventId": "CREDO-TEST-999",
+    "status": "success",
+    "detail": "domain=Technology, package=React Platform, duplicate=true"
+  },
+  {
+    "timestamp": "2026-12-17T17:39:59.950Z",
+    "action": "credo_webhook_confirmed",
+    "eventId": "CREDO-TEST-999",
+    "status": "success",
+    "detail": "domain=Technology, package=React Platform, duplicate=false"
+  },
+  {
+    "timestamp": "2026-12-17T17:39:59.893Z",
+    "action": "credo_webhook_isolated_reject",
+    "status": "denied",
+    "detail": "Rejected domain \"Wedding\": only package.domain === \"Technology\" is accepted."
+  },
+  {
+    "timestamp": "2026-12-17T17:39:59.892Z",
+    "action": "credo_webhook_rejected",
+    "status": "denied",
+    "detail": "Invalid webhook signature."
+  },
+  {
     "timestamp": "2026-11-18T20:41:09.934Z",
     "action": "admin_login",
     "actorEmail": "techbaseaxis@gmail.com",

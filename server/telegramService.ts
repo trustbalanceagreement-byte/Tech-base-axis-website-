@@ -107,6 +107,8 @@ function resolveEventLabel(event: Record<string, any>): string {
       return 'NEW REVISION REQUEST';
     case 'support_request':
       return 'NEW SUPPORT REQUEST';
+    case 'credo_technology_booking':
+      return 'CREDO TECH — TECHNOLOGY BOOKING CONFIRMED';
     default:
       return 'NEW WEBSITE ACTIVITY';
   }

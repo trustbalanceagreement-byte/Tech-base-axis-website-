@@ -53,10 +53,12 @@ import {
   ShieldAlert,
   Bell,
   Send,
-  Calendar
+  Calendar,
+  Cpu
 } from 'lucide-react';
 import { AdminContactInbox } from './AdminContactInbox';
 import { AdminPlanRequests } from './AdminPlanRequests';
+import { AdminCredoConfirmations } from './AdminCredoConfirmations';
 import { updateInquiryInCloud } from '../data/inquiryData';
 import { requestPushPermission, runWithOneSignal } from '../utils/onesignal';
 import {
@@ -244,11 +246,13 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
     return () => clearInterval(interval);
   }, [attemptState.isLocked, attemptState.lockedUntil]);
 
-  // Tab: 'packages' | 'projects' | 'inquiries' | 'activity'
+  // Tab: 'addons' | 'packages' | 'plans' | 'projects' | 'inquiries' | 'credo' | 'activity'
   const [tabMenuOpen, setTabMenuOpen] = useState(false);
-  const [activeAdminTab, setActiveAdminTab] = useState<'addons' | 'packages' | 'plans' | 'projects' | 'inquiries' | 'activity'>(() => {
+  const [credoCounts, setCredoCounts] = useState<{ newCount: number; totalCount: number }>({ newCount: 0, totalCount: 0 });
+  const [activeAdminTab, setActiveAdminTab] = useState<'addons' | 'packages' | 'plans' | 'projects' | 'inquiries' | 'credo' | 'activity'>(() => {
     if (typeof window !== 'undefined') {
       const hash = (window.location.hash + ' ' + (new URLSearchParams(window.location.search).get('tab') || '')).toLowerCase();
+      if (hash.includes('credo')) return 'credo';
       if (hash.includes('plans')) return 'plans';
       if (hash.includes('activity')) return 'activity';
       if (hash.includes('inquiries')) return 'inquiries';
@@ -259,15 +263,19 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
 
   useEffect(() => {
     const handleHash = () => {
-      const hash = window.location.hash.toLowerCase();
-      if (hash.includes('activity')) {
+      const hash = (window.location.hash + ' ' + (new URLSearchParams(window.location.search).get('tab') || '')).toLowerCase();
+      if (hash.includes('credo')) {
+        setActiveAdminTab('credo');
+      } else if (hash.includes('plans')) {
+        setActiveAdminTab('plans');
+      } else if (hash.includes('activity')) {
         setActiveAdminTab('activity');
       } else if (hash.includes('inquiries')) {
         setActiveAdminTab('inquiries');
       } else if (hash.includes('projects')) {
         setActiveAdminTab('projects');
       }
-      if (hash || new URLSearchParams(window.location.search).has('tab')) {
+      if (window.location.hash || new URLSearchParams(window.location.search).has('tab')) {
         window.history.replaceState(null, '', window.location.pathname);
       }
     };
@@ -313,7 +321,7 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
     serviceOrDetails?: string;
     timestamp: number;
     inquiryId?: string;
-    category: 'inquiries' | 'activity';
+    category: 'inquiries' | 'activity' | 'credo';
   } | null>(null);
   const [liveAlertProgress, setLiveAlertProgress] = useState<number>(100);
   const knownInquiryIdsRef = useRef<Set<string>>(new Set());
@@ -377,7 +385,7 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
     serviceOrDetails?: string;
     timestamp: number;
     inquiryId?: string;
-    category: 'inquiries' | 'activity';
+    category: 'inquiries' | 'activity' | 'credo';
   }) => {
     playAdminIncomingChime();
     setLiveIncomingAlert(alertData);
@@ -485,9 +493,13 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
           }
 
           let alertTitle = 'New Incoming Submission';
-          let category: 'inquiries' | 'activity' = 'inquiries';
+          let category: 'inquiries' | 'activity' | 'credo' = 'inquiries';
 
-          if (latest.eventType === 'appointment') {
+          if (latest.eventType === 'credo_technology_booking') {
+            alertTitle = 'New Credo Tech Booking Confirmed';
+            category = 'credo';
+            setCredoCounts((prev) => ({ newCount: prev.newCount + 1, totalCount: prev.totalCount + 1 }));
+          } else if (latest.eventType === 'appointment') {
             alertTitle = 'New Appointment Booked';
           } else if (latest.eventType === 'quote_request') {
             alertTitle = 'New Project Quote Requested';
@@ -598,22 +610,56 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
             const heading = notif?.title || 'New Real-Time Submission';
             const bodyText = notif?.body || '';
 
+            const incomingType = data?.inquiryType || data?.eventType || 'contact_enquiry';
             triggerLiveIncomingAlert({
               id: notif?.notificationId || `os-${Date.now()}`,
-              eventType: data?.inquiryType || data?.eventType || 'contact_enquiry',
+              eventType: incomingType,
               title: heading,
               clientName: data?.clientName || 'Client',
               emailOrPhone: data?.clientEmail || data?.clientPhone || '',
               serviceOrDetails: bodyText,
               timestamp: Date.now(),
               inquiryId: data?.inquiryId || data?.bookingId || data?.quoteId || data?.appointmentId,
-              category: data?.eventType === 'review_submitted' || data?.eventType === 'account_created' ? 'activity' : 'inquiries'
+              category:
+                incomingType === 'credo_technology_booking'
+                  ? 'credo'
+                  : data?.eventType === 'review_submitted' || data?.eventType === 'account_created'
+                  ? 'activity'
+                  : 'inquiries'
             });
           };
           OneSignal.Notifications.addEventListener('foregroundWillDisplay', onForeground);
         }
       } catch (_) {}
     });
+  }, [isConsoleUnlocked]);
+
+  // Preload Credo Tech confirmation counts when Admin Console unlocks
+  useEffect(() => {
+    if (!isConsoleUnlocked) return;
+    let active = true;
+    (async () => {
+      try {
+        await ensureAdminSessionFromServer();
+        const res = await fetch('/api/admin/credo/confirmations', {
+          method: 'GET',
+          credentials: 'include',
+          headers: getAdminAuthHeaders(),
+          cache: 'no-store'
+        });
+        if (!res.ok || !active) return;
+        const data = await res.json().catch(() => ({}));
+        if (active && Array.isArray(data?.confirmations)) {
+          setCredoCounts({
+            newCount: data.confirmations.filter((c: any) => c.status === 'received').length,
+            totalCount: data.confirmations.length
+          });
+        }
+      } catch (_) {}
+    })();
+    return () => {
+      active = false;
+    };
   }, [isConsoleUnlocked]);
 
   // Packages filters & editing state
@@ -1420,6 +1466,8 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
       case 'account_created':
       case 'user_signup':
         return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
+      case 'credo_technology_booking':
+        return 'bg-sky-500/15 text-sky-400 border-sky-500/30';
       default:
         return 'bg-blue-500/15 text-blue-400 border-blue-500/30';
     }
@@ -1441,6 +1489,8 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
       case 'account_created':
       case 'user_signup':
         return 'NEW ACCOUNT';
+      case 'credo_technology_booking':
+        return 'CREDO TECH';
       default:
         return 'CLIENT ENQUIRY';
     }
@@ -1461,6 +1511,8 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
       case 'account_created':
       case 'user_signup':
         return <Users className="w-3 h-3 text-emerald-400 shrink-0" />;
+      case 'credo_technology_booking':
+        return <Cpu className="w-3 h-3 text-sky-400 shrink-0" />;
       default:
         return <Mail className="w-3 h-3 text-blue-400 shrink-0" />;
     }
@@ -1475,9 +1527,11 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
     serviceOrDetails?: string;
     timestamp: number;
     inquiryId?: string;
-    category: 'inquiries' | 'activity';
+    category: 'inquiries' | 'activity' | 'credo';
   }) => {
-    if (alertItem.category === 'activity') {
+    if (alertItem.category === 'credo') {
+      setActiveAdminTab('credo');
+    } else if (alertItem.category === 'activity') {
       setActiveAdminTab('activity');
     } else {
       setActiveAdminTab('inquiries');
@@ -1729,12 +1783,18 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
 
       {/* Admin Module Navigation (dropdown menu) */}
       {(() => {
-        const adminTabs: { id: 'addons' | 'packages' | 'plans' | 'projects' | 'inquiries' | 'activity'; label: string; icon: React.ElementType; badge?: string }[] = [
+        const adminTabs: { id: 'addons' | 'packages' | 'plans' | 'projects' | 'inquiries' | 'credo' | 'activity'; label: string; icon: React.ElementType; badge?: string }[] = [
           { id: 'addons', label: 'ADD-ONS', icon: Puzzle },
           { id: 'packages', label: 'PRICE CONTROL', icon: IndianRupee, badge: String(packages.length) },
           { id: 'plans', label: 'PLAN REQUESTS', icon: Layers, badge: `${inquiries.filter((i) => (i.planCategory || ['package_booking', 'maintenance_booking', 'maintenance_package_booking', 'payment_success'].includes(i.eventType || '') || i.company === 'Direct Package Booking') && (i.planDecision || 'pending') === 'pending').length} NEW` },
           { id: 'projects', label: 'PROJECTS', icon: FolderGit2, badge: String(projects.length) },
           { id: 'inquiries', label: 'CLIENT INQUIRIES', icon: Users, badge: `${newInquiries} NEW` },
+          {
+            id: 'credo',
+            label: 'CREDO TECH',
+            icon: Cpu,
+            badge: credoCounts.newCount > 0 ? `${credoCounts.newCount} NEW` : credoCounts.totalCount > 0 ? String(credoCounts.totalCount) : undefined
+          },
           { id: 'activity', label: 'ACTIVITY', icon: Activity }
         ];
         const current = adminTabs.find((t) => t.id === activeAdminTab) || adminTabs[0];
@@ -2331,6 +2391,14 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
             }}
           />
         </div>
+      )}
+
+      {/* TAB: CREDO TECH PARTNER TECHNOLOGY CONFIRMATIONS */}
+      {activeAdminTab === 'credo' && (
+        <AdminCredoConfirmations
+          onToast={triggerToast}
+          onCountChange={(newCount, totalCount) => setCredoCounts({ newCount, totalCount })}
+        />
       )}
 
       {/* TAB 4: LIVE ACTIVITY & USER PRESENCE */}

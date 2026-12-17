@@ -16,8 +16,8 @@ export function getAutoAvatarUrl(user?: { email?: string | null; photoURL?: stri
     return founderImage;
   }
 
-  // If Firebase or Google Auth already supplied a photoURL, use it
-  if (user.photoURL && user.photoURL.trim() !== '') {
+  // If Firebase or Google Auth already supplied a valid photoURL, use it
+  if (user.photoURL && user.photoURL.trim() !== '' && !user.photoURL.startsWith('/src/assets/')) {
     return user.photoURL;
   }
 

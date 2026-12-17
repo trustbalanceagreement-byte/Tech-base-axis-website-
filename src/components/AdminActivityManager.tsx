@@ -79,6 +79,7 @@ export const AdminActivityManager: React.FC<AdminActivityManagerProps> = () => {
   // Copied feedback tracker
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [deletingEmail, setDeletingEmail] = useState<string | null>(null);
+  const [failedAvatarKeys, setFailedAvatarKeys] = useState<Record<string, boolean>>({});
 
   const copyToClipboard = (text: string, key: string) => {
     if (!text) return;
@@ -357,28 +358,35 @@ export const AdminActivityManager: React.FC<AdminActivityManagerProps> = () => {
           </div>
         ) : (
           filteredUsers.map((user) => {
-            const avatarSrc = user.photoURL || getAutoAvatarUrl({ email: user.email, displayName: user.name });
+            const userKey = user.id || user.email;
+            const avatarSrc = getAutoAvatarUrl({
+              email: user.email,
+              photoURL: user.photoURL,
+              displayName: user.name
+            });
             const isOnline = Boolean(user.isOnline);
             const rawName = user.name || user.email.split('@')[0];
             const cleanDisplayName = rawName.replace(/\s*\((founder|admin|client|user)\)\s*$/i, '').trim();
             const roleTag = user.role === 'admin' ? 'ADMIN' : 'CLIENT';
             const initial = (cleanDisplayName[0] || user.email?.[0] || 'U').toUpperCase();
+            const showAvatarImage = Boolean(avatarSrc && !avatarSrc.includes('ui-avatars.com') && !failedAvatarKeys[userKey]);
 
             return (
               <div
-                key={user.id || user.email}
+                key={userKey}
                 onClick={() => setSelectedUser(user)}
                 className="bg-[#0f1118] border border-neutral-800 hover:border-neutral-700/90 rounded-2xl p-3.5 sm:p-4 transition-all duration-200 flex items-center justify-between gap-3 shadow-md hover:bg-[#12141f] cursor-pointer group"
               >
                 {/* Left: Circular Avatar with Online/Offline Indicator */}
                 <div className="flex items-center gap-3.5 min-w-0 flex-1">
                   <div className="relative shrink-0">
-                    {avatarSrc && !avatarSrc.includes('ui-avatars.com') ? (
+                    {showAvatarImage ? (
                       <img
                         src={avatarSrc}
                         alt={cleanDisplayName}
-                        onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none';
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          setFailedAvatarKeys((prev) => (prev[userKey] ? prev : { ...prev, [userKey]: true }));
                         }}
                         className="w-12 h-12 rounded-full object-cover border-2 border-neutral-700 shadow-md bg-neutral-900"
                       />
@@ -484,8 +492,9 @@ export const AdminActivityManager: React.FC<AdminActivityManagerProps> = () => {
             {/* Profile Avatar & Hero Banner */}
             <div className="flex items-center gap-4 p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800">
               <img
-                src={selectedUser.photoURL || getAutoAvatarUrl({ email: selectedUser.email, displayName: selectedUser.name })}
+                src={getAutoAvatarUrl({ email: selectedUser.email, photoURL: selectedUser.photoURL, displayName: selectedUser.name })}
                 alt={selectedUser.name}
+                referrerPolicy="no-referrer"
                 className="w-16 h-16 rounded-full object-cover border-2 border-neutral-700 shadow-md bg-neutral-900"
               />
               <div className="space-y-1 min-w-0 flex-1">

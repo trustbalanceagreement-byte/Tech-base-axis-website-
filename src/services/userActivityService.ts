@@ -10,6 +10,22 @@ import {
   orderBy, 
   limit 
 } from '../lib/firebase';
+import founderDeveloperAvatar from '../assets/images/bikram-ghosh-developer-avatar.webp';
+import founderArchitectAvatar from '../assets/images/bikram-ghosh-lead-architect-kolkata.webp';
+
+function sanitizeUserPhotoUrl(photoURL?: string | null, email?: string | null): string | null {
+  const normEmail = (email || '').toLowerCase().trim();
+  if (normEmail === 'techbaseaxis@gmail.com' || normEmail === 'techbaseaixe@gmail.com') {
+    return founderDeveloperAvatar;
+  }
+  if (normEmail === 'bgho40185@gmail.com') {
+    return founderArchitectAvatar;
+  }
+  if (photoURL && photoURL.startsWith('/src/assets/')) {
+    return photoURL.includes('lead-architect') ? founderArchitectAvatar : founderDeveloperAvatar;
+  }
+  return photoURL || null;
+}
 
 export interface UserActivityProfile {
   id: string;
@@ -143,7 +159,7 @@ function mergeIntoUnifiedUserMap(newUsers: UserActivityProfile[]): void {
       id: u.id || existing?.id || targetKey,
       email: (normEmail && normEmail.includes('@')) ? normEmail : (existing?.email || targetKey),
       name: isNewMoreRecent ? (u.name || existing?.name || targetKey.split('@')[0]) : (existing?.name || u.name || targetKey.split('@')[0]),
-      photoURL: u.photoURL || existing?.photoURL || null,
+      photoURL: sanitizeUserPhotoUrl(u.photoURL || existing?.photoURL || null, normEmail || existing?.email),
       device: isNewMoreRecent ? (u.device || existing?.device || 'Web Browser') : (existing?.device || u.device || 'Web Browser'),
       role: existing?.role === 'admin' || u.role === 'admin' || targetKey.includes('techbaseaxis') || targetKey.includes('bgho40185') ? 'admin' : 'client',
       createdAt: mergedCreatedAt,
@@ -268,7 +284,7 @@ export async function recordUserActivityEvent(payload: {
     id: payload.userId || existing?.id || `usr_${Date.now()}`,
     email: payload.email || existing?.email || userKey,
     name: payload.name || existing?.name || userKey.split('@')[0],
-    photoURL: payload.photoURL || existing?.photoURL || null,
+    photoURL: sanitizeUserPhotoUrl(payload.photoURL || existing?.photoURL || null, payload.email || existing?.email),
     role: isAdmin ? 'admin' : (existing?.role || 'client'),
     createdAt: existing?.createdAt || nowIso,
     lastLoginAt: payload.type === 'signup' || payload.type === 'login' ? nowIso : (existing?.lastLoginAt || nowIso),
@@ -419,7 +435,7 @@ export async function fetchUserActivityDashboard(): Promise<ActivityDashboardDat
         id: 'tba-founder-verified',
         email: 'techbaseaxis@gmail.com',
         name: 'Bikram Ghosh (Founder)',
-        photoURL: '/src/assets/images/bikram-ghosh-developer-avatar.webp',
+        photoURL: founderDeveloperAvatar,
         role: 'admin',
         createdAt: '2026-01-10T08:30:00.000Z',
         lastLoginAt: new Date().toISOString(),
@@ -432,7 +448,7 @@ export async function fetchUserActivityDashboard(): Promise<ActivityDashboardDat
         id: 'usr_bikram_ghosh',
         email: 'bgho40185@gmail.com',
         name: 'Bikram Ghosh',
-        photoURL: '/src/assets/images/bikram-ghosh-lead-architect-kolkata.webp',
+        photoURL: founderArchitectAvatar,
         role: 'admin',
         createdAt: '2026-01-15T10:00:00.000Z',
         lastLoginAt: '2026-10-07T03:30:00.000Z',

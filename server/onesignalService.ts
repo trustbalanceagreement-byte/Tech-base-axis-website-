@@ -31,7 +31,8 @@ export interface AdminNotificationEvent {
     | 'proposal_accepted'
     | 'revision_request'
     | 'support_request'
-    | 'review_submitted';
+    | 'review_submitted'
+    | 'credo_technology_booking';
   eventId?: string;
   planCategory?: 'subscription' | 'maintenance';
   
@@ -364,6 +365,17 @@ function buildNotificationContent(event: AdminNotificationEvent): { title: strin
       break;
     }
 
+    case 'credo_technology_booking': {
+      const pkgName = event.packageName || event.selectedPackage || 'Technology Package';
+      const code = event.bookingId || event.eventId || '';
+      title = '⚙️ Credo Tech Booking Confirmed';
+      body = code
+        ? `${clientName} booked ${pkgName} (#${code}) via Credo Tech.`
+        : `${clientName} booked ${pkgName} via Credo Tech.`;
+      deepLink = `${baseUrl}/admin?tab=credo`;
+      break;
+    }
+
     default: {
       title = '🚀 Tech Base Axis Notice';
       body = `${clientName} submitted a new request.`;
@@ -387,13 +399,15 @@ export async function sendAdminOneSignalNotification(
 ): Promise<OneSignalNotificationResponse> {
   cleanExpiredCache();
 
-  // Unified Notification Handler: Always record event locally and into inquiries table
+  // Unified Notification Handler: Always record event locally; isolate Credo partner confirmations from general inquiries
   try {
     recordRecentNotification(eventData);
   } catch (_) {}
-  try {
-    recordInquiryFromNotification(eventData);
-  } catch (_) {}
+  if (eventData.eventType !== 'credo_technology_booking') {
+    try {
+      recordInquiryFromNotification(eventData);
+    } catch (_) {}
+  }
 
   // 1. Resolve configuration from environment
   const appId = config?.appId || process.env.ONESIGNAL_APP_ID || DEFAULT_APP_ID;

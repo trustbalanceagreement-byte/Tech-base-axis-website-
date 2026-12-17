@@ -61,6 +61,16 @@ import {
   deleteInquiry,
   recordInquiryFromNotification
 } from "./server/inquiryHelper.ts";
+import {
+  acknowledgeCredoConfirmation,
+  deleteCredoConfirmation,
+  ensureCredoHydrated,
+  getCredoConfirmationsList,
+  getSafeCredoIntegrationConfig,
+  processCredoWebhook,
+  pullMissedCredoConfirmations,
+  updateCredoInternalNotes
+} from "./server/credoPartnerService.ts";
 
 const app = express();
 app.use((req, res, next) => {
@@ -82,13 +92,20 @@ app.use((req, res, next) => {
   }
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CSRF-Token');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CSRF-Token, X-Credo-Signature-256');
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
   }
   next();
 });
-app.use(express.json({ limit: "200mb" }));
+app.use(express.json({
+  limit: "200mb",
+  verify: (req: any, _res, buf) => {
+    if (Buffer.isBuffer(buf)) {
+      req.rawBody = buf.toString("utf8");
+    }
+  }
+}));
 app.use(express.urlencoded({ limit: "200mb", extended: true }));
 
 // Storage folders for uploads and data persistence
@@ -870,6 +887,99 @@ app.post("/api/verify-payment", async (req, res) => {
     handleVerifyRazorpaySignature
   });
   return res.status(result.status).json(result.body);
+});
+
+// ============================================================================
+// CREDO TECH PARTNER INTEGRATION (STRICT ONE-WAY TECHNOLOGY-ONLY)
+// ============================================================================
+app.post("/api/credo-webhook", async (req, res) => {
+  const ip = getClientIp(req);
+  const limit = checkRateLimit(`credo_webhook:${ip}`, 120, 60 * 1000);
+  if (!limit.allowed) {
+    res.setHeader("Retry-After", String(limit.retryAfterSec));
+    return res.status(429).json({ ok: false, error: "Too many webhook requests." });
+  }
+
+  const rawBody =
+    typeof (req as any).rawBody === "string"
+      ? (req as any).rawBody
+      : typeof req.body === "string"
+      ? req.body
+      : JSON.stringify(req.body || {});
+
+  const result = await processCredoWebhook({
+    rawBody,
+    parsedBody: req.body,
+    signatureHeader: req.headers["x-credo-signature-256"],
+    onNewConfirmation: async (conf) => {
+      await dispatchAdminNotification({
+        eventType: "credo_technology_booking",
+        idempotencyKey: `credo_technology_booking:${conf.confirmationCode}`,
+        eventId: conf.confirmationCode,
+        bookingId: conf.confirmationCode,
+        clientName: conf.client.name,
+        email: conf.client.email,
+        phone: conf.client.phone,
+        company: conf.client.companyOrRole || conf.sourcePlatform,
+        packageName: conf.package.packageName,
+        service: conf.package.service,
+        budgetRange: conf.package.budget,
+        packagePrice: conf.package.estimatedValueInr,
+        details: `[Credo Tech • ${conf.confirmationCode}] ${conf.package.notes || conf.package.service}${conf.client.location ? ` (${conf.client.location})` : ""}`,
+        timestamp: conf.confirmedAt
+      }).catch(() => {});
+    }
+  });
+
+  return res.status(result.status).json(result.body);
+});
+
+app.get("/api/admin/credo/confirmations", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  await ensureCredoHydrated();
+  return res.status(200).json({
+    success: true,
+    confirmations: getCredoConfirmationsList(),
+    config: getSafeCredoIntegrationConfig()
+  });
+});
+
+app.post("/api/admin/credo/sync", async (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: true });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  const result = await pullMissedCredoConfirmations(auth.session.email);
+  return res.status(result.status).json(result);
+});
+
+app.post("/api/admin/credo/acknowledge", async (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: true });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  const { confirmationCode, status, note } = req.body || {};
+  const result = await acknowledgeCredoConfirmation({
+    confirmationCode,
+    status,
+    note,
+    actorEmail: auth.session.email
+  });
+  return res.status(result.status).json(result);
+});
+
+app.put("/api/admin/credo/notes", async (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: true });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  const { confirmationCode, internalNotes } = req.body || {};
+  const result = await updateCredoInternalNotes(confirmationCode, internalNotes || "", auth.session.email);
+  return res.status(result.ok ? 200 : 400).json(result);
+});
+
+app.delete("/api/admin/credo/confirmations", async (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: true });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  const code = String(req.query?.confirmationCode || req.body?.confirmationCode || "").trim();
+  const result = await deleteCredoConfirmation(code, auth.session.email);
+  return res.status(result.ok ? 200 : 404).json(result);
 });
 
 // Ensure any unhandled API request returns JSON rather than HTML
