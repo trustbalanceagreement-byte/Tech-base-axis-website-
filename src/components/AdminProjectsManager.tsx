@@ -40,8 +40,16 @@ import {
   Info,
   Database,
   Link2,
-  Globe
+  Globe,
+  ChevronDown
 } from 'lucide-react';
+import {
+  DEFAULT_PROJECT_CATEGORIES,
+  loadSavedProjectCategories,
+  subscribeProjectCategories,
+  saveProjectCategories,
+  mergeCategoriesWithProjects
+} from '../data/projectCategories';
 
 interface AdminProjectsManagerProps {
   projects: Project[];
@@ -138,13 +146,121 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     }, 4500);
   };
 
-  const categories: string[] = [
-    'All',
-    'Full-Stack SaaS',
-    'AI & Intelligence',
-    'Cloud & Infra',
-    'Fintech & Web3'
-  ];
+  // Dynamic Project Categories State (synced with Admin filter & public Projects page)
+  const [projectCategories, setProjectCategories] = useState<string[]>(() => loadSavedProjectCategories());
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState<boolean>(false);
+  const [isAddingCategory, setIsAddingCategory] = useState<boolean>(false);
+  const [newCategoryName, setNewCategoryName] = useState<string>('');
+  const [categoryActionError, setCategoryActionError] = useState<string | null>(null);
+  const [isSavingCategories, setIsSavingCategories] = useState<boolean>(false);
+  const categoryDropdownRef = useRef<HTMLDivElement | null>(null);
+  const newCategoryInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return subscribeProjectCategories((list) => {
+      if (list.length > 0) {
+        setProjectCategories(list);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!categoryMenuOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        categoryDropdownRef.current &&
+        !categoryDropdownRef.current.contains(event.target as Node)
+      ) {
+        setCategoryMenuOpen(false);
+        setIsAddingCategory(false);
+        setNewCategoryName('');
+        setCategoryActionError(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [categoryMenuOpen]);
+
+  useEffect(() => {
+    if (isAddingCategory) {
+      setTimeout(() => newCategoryInputRef.current?.focus(), 20);
+    }
+  }, [isAddingCategory]);
+
+  const filterableCategories = mergeCategoriesWithProjects(projectCategories, projects);
+
+  useEffect(() => {
+    if (filterCategory !== 'All' && !filterableCategories.includes(filterCategory)) {
+      setFilterCategory('All');
+    }
+  }, [filterableCategories, filterCategory]);
+
+  const categories: string[] = ['All', ...filterableCategories];
+
+  const handleAddCategory = async () => {
+    const trimmed = newCategoryName.replace(/\s+/g, ' ').trim();
+    if (!trimmed) {
+      setCategoryActionError('Please enter a category name.');
+      return;
+    }
+    if (trimmed.length > 60) {
+      setCategoryActionError('Category name must be 60 characters or fewer.');
+      return;
+    }
+    if (trimmed.toLowerCase() === 'all') {
+      setCategoryActionError('"All" is reserved.');
+      return;
+    }
+    if (projectCategories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      setCategoryActionError('This category already exists.');
+      return;
+    }
+
+    const updated = [...projectCategories, trimmed];
+    setCategoryActionError(null);
+    setIsSavingCategories(true);
+    setProjectCategories(updated);
+    setFormCategory(trimmed);
+    setNewCategoryName('');
+    setIsAddingCategory(false);
+
+    const result = await saveProjectCategories(updated);
+    setIsSavingCategories(false);
+    setProjectCategories(result.categories);
+    if (result.ok) {
+      showToast(`Category "${trimmed}" added and synced to Projects page.`);
+    } else {
+      showToast(result.error || `Category "${trimmed}" added locally (cloud sync failed).`);
+    }
+  };
+
+  const handleDeleteCategory = async (catToDelete: string) => {
+    if (projectCategories.length <= 1) {
+      setCategoryActionError('At least one category must remain.');
+      return;
+    }
+    const updated = projectCategories.filter((c) => c !== catToDelete);
+    if (updated.length === 0) return;
+
+    setCategoryActionError(null);
+    setIsSavingCategories(true);
+    setProjectCategories(updated);
+    if (formCategory === catToDelete) {
+      setFormCategory(updated[0]);
+    }
+    if (filterCategory === catToDelete) {
+      setFilterCategory('All');
+    }
+
+    const result = await saveProjectCategories(updated);
+    setIsSavingCategories(false);
+    setProjectCategories(result.categories);
+    if (result.ok) {
+      showToast(`Category "${catToDelete}" deleted.`);
+    } else {
+      showToast(result.error || `Category "${catToDelete}" deleted locally (cloud sync failed).`);
+    }
+  };
 
   const filteredProjects = projects.filter((project) => {
     const matchesCategory = filterCategory === 'All' || project.category === filterCategory;
@@ -160,8 +276,12 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     setFormId(`proj-${Date.now()}`);
     setFormTitle('');
     setFormSubtitle('');
-    setFormCategory('Full-Stack SaaS');
+    setFormCategory(projectCategories[0] || DEFAULT_PROJECT_CATEGORIES[0]);
     setFormStatus('Production');
+    setCategoryMenuOpen(false);
+    setIsAddingCategory(false);
+    setNewCategoryName('');
+    setCategoryActionError(null);
     setFormYear('2026');
     setFormFeatured(true);
     setFormDescription('');
@@ -248,6 +368,10 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     } else {
       setMediaTab('photo');
     }
+    setCategoryMenuOpen(false);
+    setIsAddingCategory(false);
+    setNewCategoryName('');
+    setCategoryActionError(null);
     setIsModalOpen(true);
   };
 
@@ -1339,35 +1463,192 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                   />
                 </div>
 
-                <div>
+                <div className="relative" ref={categoryDropdownRef}>
                   <label className="block text-xs font-mono text-neutral-300 mb-1">
                     Category
                   </label>
-                  <select
-                    value={formCategory}
-                    onChange={(e) => setFormCategory(e.target.value as Project['category'])}
-                    className="w-full px-3.5 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-xs font-mono text-white focus:outline-none focus:border-[#e61e2b]"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoryMenuOpen((prev) => !prev);
+                      setCategoryActionError(null);
+                    }}
+                    className={`w-full px-3.5 py-2 rounded-xl bg-neutral-900 border text-xs font-mono text-white flex items-center justify-between gap-2 transition-colors cursor-pointer focus:outline-none ${
+                      categoryMenuOpen
+                        ? 'border-[#e61e2b] ring-1 ring-[#e61e2b]/40'
+                        : 'border-neutral-800 hover:border-neutral-700'
+                    }`}
+                    aria-haspopup="listbox"
+                    aria-expanded={categoryMenuOpen}
                   >
-                    <option value="Full-Stack SaaS">Full-Stack SaaS</option>
-                    <option value="AI & Intelligence">AI & Intelligence</option>
-                    <option value="Cloud & Infra">Cloud & Infra</option>
-                    <option value="Fintech & Web3">Fintech & Web3</option>
-                  </select>
-                </div>
+                    <span className="truncate">{formCategory || projectCategories[0] || DEFAULT_PROJECT_CATEGORIES[0]}</span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-neutral-400 shrink-0 transition-transform duration-200 ${
+                        categoryMenuOpen ? 'rotate-180 text-[#e61e2b]' : ''
+                      }`}
+                    />
+                  </button>
 
-                <div>
-                  <label className="block text-xs font-mono text-neutral-300 mb-1">
-                    Status
-                  </label>
-                  <select
-                    value={formStatus}
-                    onChange={(e) => setFormStatus(e.target.value as Project['status'])}
-                    className="w-full px-3.5 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-xs font-mono text-white focus:outline-none focus:border-[#e61e2b]"
-                  >
-                    <option value="Production">Production</option>
-                    <option value="Active Deployment">Active Deployment</option>
-                    <option value="Enterprise Client">Enterprise Client</option>
-                  </select>
+                  {categoryMenuOpen && (
+                    <div className="absolute left-0 right-0 mt-1.5 z-50 rounded-xl bg-[#0d0e12] border border-neutral-700 shadow-2xl shadow-black/80 overflow-hidden">
+                      {/* Header with top-right + Add button */}
+                      <div className="flex items-center justify-between px-3 py-2 border-b border-neutral-800 bg-neutral-950/90">
+                        <span className="text-[11px] font-mono text-neutral-400 uppercase tracking-wider">
+                          Categories ({projectCategories.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsAddingCategory((prev) => !prev);
+                            setCategoryActionError(null);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#e61e2b] hover:bg-red-500 text-white text-[11px] font-mono font-bold transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+
+                      {/* Inline New Category Input */}
+                      {isAddingCategory && (
+                        <div className="p-2.5 border-b border-neutral-800 bg-neutral-900/70 space-y-2">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              ref={newCategoryInputRef}
+                              type="text"
+                              value={newCategoryName}
+                              onChange={(e) => {
+                                setNewCategoryName(e.target.value);
+                                if (categoryActionError) setCategoryActionError(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddCategory();
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setIsAddingCategory(false);
+                                  setNewCategoryName('');
+                                  setCategoryActionError(null);
+                                }
+                              }}
+                              placeholder="New category name..."
+                              maxLength={60}
+                              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-neutral-950 border border-neutral-700 text-xs font-mono text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#e61e2b]"
+                            />
+                            <button
+                              type="button"
+                              disabled={isSavingCategories}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAddCategory();
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#e61e2b] hover:bg-red-500 disabled:opacity-50 text-white text-xs font-mono font-bold transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+                              title="Save category"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setIsAddingCategory(false);
+                                setNewCategoryName('');
+                                setCategoryActionError(null);
+                              }}
+                              className="p-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 transition-colors cursor-pointer shrink-0"
+                              title="Cancel"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          {categoryActionError && (
+                            <p className="text-[11px] font-mono text-red-400">
+                              {categoryActionError}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {!isAddingCategory && categoryActionError && (
+                        <div className="px-3 py-1.5 border-b border-neutral-800 bg-red-950/30">
+                          <p className="text-[11px] font-mono text-red-400">
+                            {categoryActionError}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Category Options List with Delete icon */}
+                      <ul className="max-h-56 overflow-y-auto divide-y divide-neutral-800/60" role="listbox">
+                        {(formCategory && !projectCategories.includes(formCategory)
+                          ? [...projectCategories, formCategory]
+                          : projectCategories
+                        ).map((cat) => {
+                          const isSelected = formCategory === cat;
+                          const isManaged = projectCategories.includes(cat);
+                          const canDelete = isManaged && projectCategories.length > 1;
+                          return (
+                            <li
+                              key={cat}
+                              role="option"
+                              aria-selected={isSelected}
+                              className={`flex items-center justify-between gap-2 px-3 py-2.5 text-xs font-mono transition-colors ${
+                                isSelected
+                                  ? 'bg-[#e61e2b]/15 text-white'
+                                  : 'text-neutral-300 hover:bg-neutral-800/70 hover:text-white'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormCategory(cat);
+                                  setCategoryMenuOpen(false);
+                                  setIsAddingCategory(false);
+                                  setCategoryActionError(null);
+                                }}
+                                className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+                              >
+                                <span
+                                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                    isSelected
+                                      ? 'border-[#e61e2b] bg-[#e61e2b]/20 text-[#e61e2b]'
+                                      : 'border-neutral-600'
+                                  }`}
+                                >
+                                  {isSelected && <span className="w-2 h-2 rounded-full bg-[#e61e2b]" />}
+                                </span>
+                                <span className="truncate">{cat}</span>
+                              </button>
+
+                              {isManaged && (
+                                <button
+                                  type="button"
+                                  disabled={!canDelete || isSavingCategories}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteCategory(cat);
+                                  }}
+                                  title={
+                                    canDelete
+                                      ? `Delete "${cat}" category`
+                                      : 'At least one category must remain'
+                                  }
+                                  className={`p-1.5 rounded-lg transition-colors shrink-0 ${
+                                    canDelete
+                                      ? 'text-neutral-500 hover:text-red-400 hover:bg-red-950/50 cursor-pointer'
+                                      : 'text-neutral-700 cursor-not-allowed'
+                                  }`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
                 </div>
 
                 <div>

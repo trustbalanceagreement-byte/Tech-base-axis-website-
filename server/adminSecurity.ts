@@ -291,17 +291,62 @@ export function verifyAdminRequest(
       return { ok: false, status: 403, error: 'Forbidden: Invalid or missing CSRF token.' };
     }
 
-    // Same-origin check when Origin header is present
+    // Proxy-aware same-origin check when Origin header is present
     const origin = req?.headers?.origin;
-    const host = req?.headers?.host;
-    if (origin && host) {
-      try {
-        const originHost = new URL(String(origin)).host;
-        if (originHost !== String(host)) {
-          return { ok: false, status: 403, error: 'Forbidden: Cross-origin admin mutation blocked.' };
+    if (origin) {
+      const normalizeHost = (raw: string): string => {
+        const trimmed = String(raw || '').split(',')[0].trim().toLowerCase();
+        return trimmed.replace(/:(80|443)$/, '');
+      };
+
+      const expandWww = (h: string): string[] => {
+        if (!h) return [];
+        const clean = normalizeHost(h);
+        if (!clean || clean === 'localhost' || clean.startsWith('127.0.0.1') || clean.startsWith('[')) {
+          return clean ? [clean] : [];
         }
-      } catch {
-        return { ok: false, status: 403, error: 'Forbidden: Invalid origin header.' };
+        if (clean.startsWith('www.')) {
+          return [clean, clean.slice(4)];
+        }
+        return [clean, `www.${clean}`];
+      };
+
+      const allowedHosts = new Set<string>();
+      const addHost = (candidate?: string | string[]) => {
+        if (!candidate) return;
+        const val = Array.isArray(candidate) ? candidate[0] : candidate;
+        for (const entry of expandWww(val)) {
+          allowedHosts.add(entry);
+        }
+      };
+      const addUrlHost = (rawUrl?: string) => {
+        if (!rawUrl) return;
+        try {
+          const withProto = rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
+            ? rawUrl
+            : `https://${rawUrl}`;
+          addHost(new URL(withProto).host);
+        } catch {
+          addHost(rawUrl);
+        }
+      };
+
+      addHost(req?.headers?.['x-forwarded-host']);
+      addHost(req?.headers?.host);
+      addUrlHost(process.env.APP_URL);
+      addUrlHost(process.env.PUBLIC_URL);
+      addUrlHost(process.env.VERCEL_URL);
+      addUrlHost(process.env.VERCEL_PROJECT_PRODUCTION_URL);
+
+      if (allowedHosts.size > 0) {
+        try {
+          const originHost = normalizeHost(new URL(String(origin)).host);
+          if (!allowedHosts.has(originHost)) {
+            return { ok: false, status: 403, error: 'Forbidden: Cross-origin admin mutation blocked.' };
+          }
+        } catch {
+          return { ok: false, status: 403, error: 'Forbidden: Invalid origin header.' };
+        }
       }
     }
   }

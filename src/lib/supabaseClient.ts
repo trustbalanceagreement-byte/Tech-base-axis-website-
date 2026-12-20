@@ -10,9 +10,12 @@ export const SUPABASE_ANON_KEY =
   import.meta.env.VITE_SUPABASE_ANON_KEY || 
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh0dGpwc3NrcXRnanRtamdyamdzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE3MTUzNzgsImV4cCI6MjEwNzI5MTM3OH0.eVOKyUCewMVfjxd7ACwu1GnsnL4ZK2NrKhyw7VAm0Fw';
 
-export const SUPABASE_SERVICE_ROLE_KEY = 
-  import.meta.env.VITE_SUPABASE_SERVICE_ROLE_KEY || 
-  'sb_secret_UYv94xH8NgH4lniXuk0VIw_NWmYXXcd';
+const rawServiceKey = String(import.meta.env.VITE_SUPABASE_SERVICE_ROLE_KEY || '').trim();
+export const SUPABASE_SERVICE_ROLE_KEY = rawServiceKey.replace(/^bearer\s+/i, '').trim();
+export const HAS_SUPABASE_ADMIN_KEY = Boolean(
+  SUPABASE_SERVICE_ROLE_KEY &&
+  (SUPABASE_SERVICE_ROLE_KEY.split('.').length === 3 || SUPABASE_SERVICE_ROLE_KEY.startsWith('sb_secret_'))
+);
 
 export const SUPABASE_STORAGE_BUCKET = 'Tech Base Axis Storege';
 
@@ -27,15 +30,17 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 });
 
 /**
- * Direct Privileged Client for seamless uploads on live custom domains & serverless hosts
- * Bypasses RLS write blocks directly from the browser without requiring a Node.js server
+ * Direct Privileged Client when VITE_SUPABASE_SERVICE_ROLE_KEY is explicitly configured;
+ * otherwise reuses the public anon client so initialization never fails.
  */
-export const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: {
-    persistSession: false,
-    autoRefreshToken: false
-  }
-});
+export const supabaseAdmin = HAS_SUPABASE_ADMIN_KEY
+  ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false
+      }
+    })
+  : supabase;
 
 export interface SupabaseUploadResult {
   url: string;
@@ -68,35 +73,36 @@ export async function uploadFileToSupabase(
   const filePath = `${folder}/${filename}`;
   const contentType = options.contentType || file.type || (folder === 'videos' ? 'video/mp4' : 'image/jpeg');
 
-  // 1. PRIMARY FASTEST PATH: Direct Client-to-Supabase Storage Upload
-  // Works directly from user's browser/phone to Supabase Cloud, zero Node server needed!
-  try {
-    const { data, error } = await supabaseAdmin.storage
-      .from(SUPABASE_STORAGE_BUCKET)
-      .upload(filePath, file, {
-        contentType,
-        upsert: true
-      });
-
-    if (!error && data) {
-      const { data: pubData } = supabase.storage
+  // 1. Direct Client-to-Supabase Storage Upload (only when an admin key is configured in browser env)
+  if (HAS_SUPABASE_ADMIN_KEY) {
+    try {
+      const { data, error } = await supabaseAdmin.storage
         .from(SUPABASE_STORAGE_BUCKET)
-        .getPublicUrl(filePath);
+        .upload(filePath, file, {
+          contentType,
+          upsert: true
+        });
 
-      if (pubData && pubData.publicUrl) {
-        return {
-          url: pubData.publicUrl,
-          fullPath: data.fullPath || `${SUPABASE_STORAGE_BUCKET}/${filePath}`,
-          filename,
-          bucket: SUPABASE_STORAGE_BUCKET,
-          provider: 'supabase'
-        };
+      if (!error && data) {
+        const { data: pubData } = supabase.storage
+          .from(SUPABASE_STORAGE_BUCKET)
+          .getPublicUrl(filePath);
+
+        if (pubData && pubData.publicUrl) {
+          return {
+            url: pubData.publicUrl,
+            fullPath: data.fullPath || `${SUPABASE_STORAGE_BUCKET}/${filePath}`,
+            filename,
+            bucket: SUPABASE_STORAGE_BUCKET,
+            provider: 'supabase'
+          };
+        }
+      } else if (error) {
+        console.warn('[Direct Supabase Upload] Notice:', error.message);
       }
-    } else if (error) {
-      console.warn('[Direct Supabase Upload] Notice:', error.message);
+    } catch (directErr) {
+      console.warn('[Direct Supabase Upload] Direct attempt notice:', directErr);
     }
-  } catch (directErr) {
-    console.warn('[Direct Supabase Upload] Direct attempt notice:', directErr);
   }
 
   // 2. Server-side high-speed stream upload (if backend proxy is active)

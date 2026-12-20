@@ -1232,14 +1232,13 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
             <motion.div 
               whileHover={{ scale: 1.04 }}
               transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-              className="relative flex items-center justify-center p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl bg-neutral-900/95 border border-neutral-800/90 shadow-[0_0_25px_rgba(230,30,43,0.25)] group"
+              className="relative flex items-center justify-center group"
             >
               <img
                 src={tabLogo}
                 alt="Tech Base Axis - Web Development Company Kolkata Official Logo"
                 className="h-14 xs:h-16 sm:h-20 w-auto max-w-[130px] sm:max-w-[160px] object-contain filter drop-shadow-[0_4px_16px_rgba(255,255,255,0.2)] group-hover:brightness-110 transition-all duration-300"
               />
-              <span className="absolute inset-0 rounded-xl sm:rounded-2xl bg-red-500/10 opacity-0 group-hover:opacity-100 transition-opacity blur-sm pointer-events-none" />
             </motion.div>
             <div className="mt-2.5 flex items-center gap-1.5 font-bold tracking-wider text-white text-sm sm:text-base">
               <span>TECH BASE</span>
@@ -2397,7 +2396,13 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
       {activeAdminTab === 'credo' && (
         <AdminCredoConfirmations
           onToast={triggerToast}
-          onCountChange={(newCount, totalCount) => setCredoCounts({ newCount, totalCount })}
+          onCountChange={(newCount, totalCount) =>
+            setCredoCounts((prev) =>
+              prev.newCount === newCount && prev.totalCount === totalCount
+                ? prev
+                : { newCount, totalCount }
+            )
+          }
         />
       )}
 

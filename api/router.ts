@@ -40,14 +40,17 @@ import {
   saveInquiry,
   updateInquiry
 } from '../server/inquiryHelper.js';
+import { resolveInstagramMedia } from '../server/instagramMediaHelper.js';
 import {
   SUPABASE_BUCKET_NAME,
   getPackagesEnvelopeFromSupabase,
   getPackagesFromSupabase,
+  getProjectCategoriesFromSupabase,
   getProjectsFromSupabase,
   supabaseServerClient,
   syncPackagesEnvelopeToSupabase,
   syncPackagesToSupabase,
+  syncProjectCategoriesToSupabase,
   syncProjectsToSupabase
 } from '../server/supabaseHelper.js';
 import {
@@ -55,10 +58,13 @@ import {
   getActivityDashboard,
   getPackagesEnvelope,
   getPackagesList,
+  getProjectCategoriesList,
   getProjectsList,
   recordActivityEvent,
+  sanitizeProjectCategories,
   savePackagesEnvelope,
   savePackagesList,
+  saveProjectCategoriesList,
   saveProjectsList
 } from '../server/activityHelper.js';
 import {
@@ -633,7 +639,41 @@ export default async function handler(req: any, res: any) {
       return res.status(200).json({ success: true, events: getNotificationDeliveryStatusList() });
     }
 
+    // 6.5 Official Instagram Graph API inline media resolver
+    if (subpath === '/instagram-media') {
+      if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      const id = String(req.query?.id || '').trim();
+      const result = await resolveInstagramMedia(id);
+      return res.status(200).json(result);
+    }
+
     // 7. Projects, Packages & Activity cloud bridges for custom domain compatibility
+    if (subpath === '/project-categories') {
+      if (req.method === 'GET') {
+        const supaCats = await getProjectCategoriesFromSupabase();
+        const cleanedSupa = sanitizeProjectCategories(supaCats);
+        if (cleanedSupa.length > 0) {
+          saveProjectCategoriesList(cleanedSupa);
+          return res.status(200).json({ success: true, categories: cleanedSupa });
+        }
+        return res.status(200).json({ success: true, categories: getProjectCategoriesList() });
+      }
+      if (req.method === 'POST') {
+        const auth = verifyAdminRequest(req, { requireCsrf: true });
+        if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+        const payload = parseBody(req);
+        const rawList = Array.isArray(payload) ? payload : payload?.categories;
+        const saved = saveProjectCategoriesList(rawList);
+        if (saved.length === 0) {
+          return res.status(400).json({ error: 'At least one valid category name is required.' });
+        }
+        const cloudSynced = await syncProjectCategoriesToSupabase(saved);
+        return res.status(200).json({ success: true, categories: saved, cloudSynced });
+      }
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
     if (subpath === '/projects') {
       if (req.method === 'GET') {
         const cloud = await getProjectsFromSupabase();

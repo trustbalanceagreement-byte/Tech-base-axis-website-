@@ -2,26 +2,77 @@ import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
 dotenv.config();
 
-const SUPABASE_PROJECT_ID = process.env.SUPABASE_PROJECT_ID || 'httjpsskqtgjtmjgrjgs';
-const SUPABASE_URL = process.env.SUPABASE_URL || `https://${SUPABASE_PROJECT_ID}.supabase.co`;
-const SUPABASE_SERVICE_ROLE_KEY = 
-  process.env.SUPABASE_SERVICE_ROLE_KEY || 
-  'sb_secret_UYv94xH8NgH4lniXuk0VIw_NWmYXXcd';
-
-export const VITE_SUPABASE_ANON_KEY = 
-  process.env.VITE_SUPABASE_ANON_KEY || 
-  process.env.SUPABASE_ANON_KEY || 
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh0dGpwc3NrcXRnanRtamdyamdzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE3MTUzNzgsImV4cCI6MjEwNzI5MTM3OH0.eVOKyUCewMVfjxd7ACwu1GnsnL4ZK2NrKhyw7VAm0Fw';
-
-export const SUPABASE_BUCKET_NAME = process.env.SUPABASE_STORAGE_BUCKET || 'Tech Base Axis Storege';
-
-// Server-side privileged client that bypasses RLS for guaranteed upload success
-export const supabaseServerClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-  auth: {
-    persistSession: false,
-    autoRefreshToken: false
+function normalizeSupabaseKey(raw?: string): string {
+  if (!raw) return '';
+  let cleaned = raw.trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
   }
-});
+  if (/^bearer\s+/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^bearer\s+/i, '').trim();
+  }
+  return cleaned;
+}
+
+function isJwtFormat(key: string): boolean {
+  return /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(key);
+}
+
+const SUPABASE_PROJECT_ID = (process.env.SUPABASE_PROJECT_ID || 'httjpsskqtgjtmjgrjgs').trim();
+const SUPABASE_URL = (process.env.SUPABASE_URL || `https://${SUPABASE_PROJECT_ID}.supabase.co`).trim();
+const SUPABASE_SERVICE_ROLE_KEY = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+
+export const VITE_SUPABASE_ANON_KEY = normalizeSupabaseKey(
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh0dGpwc3NrcXRnanRtamdyamdzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE3MTUzNzgsImV4cCI6MjEwNzI5MTM3OH0.eVOKyUCewMVfjxd7ACwu1GnsnL4ZK2NrKhyw7VAm0Fw'
+);
+
+export const SUPABASE_BUCKET_NAME = (process.env.SUPABASE_STORAGE_BUCKET || 'Tech Base Axis Storege').trim();
+
+export const hasSupabaseServiceKey = Boolean(
+  SUPABASE_SERVICE_ROLE_KEY &&
+  (isJwtFormat(SUPABASE_SERVICE_ROLE_KEY) || SUPABASE_SERVICE_ROLE_KEY.startsWith('sb_secret_'))
+);
+
+let warnedMissingServiceKey = false;
+let warnedInvalidServiceKey = false;
+
+function isAuthOrJwsError(err: any): boolean {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    msg.includes('invalid compact jws') ||
+    msg.includes('unregistered api key') ||
+    msg.includes('invalid api key') ||
+    msg.includes('jwt') ||
+    msg.includes('row-level security')
+  );
+}
+
+function logStorageWriteWarning(scope: string, error?: any): void {
+  if (!hasSupabaseServiceKey) {
+    if (!warnedMissingServiceKey) {
+      warnedMissingServiceKey = true;
+      console.warn(
+        '[Supabase Sync] SUPABASE_SERVICE_ROLE_KEY is not configured; skipping cloud storage writes (using local/Firestore persistence).'
+      );
+    }
+    return;
+  }
+  if (isAuthOrJwsError(error)) {
+    if (!warnedInvalidServiceKey) {
+      warnedInvalidServiceKey = true;
+      console.warn(
+        `[Supabase Sync] ${scope}: SUPABASE_SERVICE_ROLE_KEY was rejected (${error?.message || 'invalid key'}). Set the project's legacy JWT service_role key (starts with eyJ...) in server environment variables.`
+      );
+    }
+    return;
+  }
+  console.warn(`[Supabase Sync] Notice syncing ${scope}: ${error?.message || error}`);
+}
 
 // Client initialized with VITE_SUPABASE_ANON_KEY for public bucket access and Incognito URL generation
 export const supabaseAnonClient = createClient(SUPABASE_URL, VITE_SUPABASE_ANON_KEY, {
@@ -31,19 +82,37 @@ export const supabaseAnonClient = createClient(SUPABASE_URL, VITE_SUPABASE_ANON_
   }
 });
 
+// Server-side privileged client that bypasses RLS when SUPABASE_SERVICE_ROLE_KEY is configured.
+// Falls back to anon key at construction time so createClient never throws when env var is unset.
+export const supabaseServerClient = hasSupabaseServiceKey
+  ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false
+      }
+    })
+  : supabaseAnonClient;
+
+function getReadClient() {
+  return hasSupabaseServiceKey ? supabaseServerClient : supabaseAnonClient;
+}
+
 /**
  * Verifies that the Supabase Storage bucket exists and is configured for public access
  */
 export async function verifyBucketPublicAccess(): Promise<{ public: boolean; name: string }> {
+  if (!hasSupabaseServiceKey) {
+    return { public: true, name: SUPABASE_BUCKET_NAME };
+  }
   try {
     const { data, error } = await supabaseServerClient.storage.getBucket(SUPABASE_BUCKET_NAME);
     if (error) {
-      console.warn(`[Supabase Storage] Notice checking bucket ${SUPABASE_BUCKET_NAME}:`, error.message);
+      logStorageWriteWarning(`bucket ${SUPABASE_BUCKET_NAME}`, error);
       return { public: true, name: SUPABASE_BUCKET_NAME };
     }
     return { public: Boolean(data?.public), name: SUPABASE_BUCKET_NAME };
   } catch (err: any) {
-    console.warn(`[Supabase Storage] Error checking bucket:`, err?.message);
+    logStorageWriteWarning(`bucket ${SUPABASE_BUCKET_NAME}`, err);
     return { public: true, name: SUPABASE_BUCKET_NAME };
   }
 }
@@ -57,6 +126,10 @@ export async function uploadBufferToSupabase(
   filePath: string,
   contentType: string = 'application/octet-stream'
 ): Promise<{ url: string; fullPath: string; filename: string }> {
+  if (!hasSupabaseServiceKey) {
+    throw new Error('SUPABASE_SERVICE_ROLE_KEY is not configured on the server.');
+  }
+
   const { data, error } = await supabaseServerClient.storage
     .from(SUPABASE_BUCKET_NAME)
     .upload(filePath, buffer, {
@@ -65,6 +138,7 @@ export async function uploadBufferToSupabase(
     });
 
   if (error) {
+    logStorageWriteWarning(filePath, error);
     throw new Error(`Supabase upload error: ${error.message}`);
   }
 
@@ -89,6 +163,10 @@ export async function uploadBufferToSupabase(
  * Guarantees that even across container restarts or multiple deployments, published projects are NEVER lost!
  */
 export async function syncProjectsToSupabase(projects: any[]): Promise<boolean> {
+  if (!hasSupabaseServiceKey) {
+    logStorageWriteWarning('projects.json');
+    return false;
+  }
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(projects, null, 2), 'utf8');
     const { error } = await supabaseServerClient.storage
@@ -98,12 +176,12 @@ export async function syncProjectsToSupabase(projects: any[]): Promise<boolean> 
         upsert: true
       });
     if (error) {
-      console.warn('[Supabase Sync] Warning syncing projects.json:', error);
+      logStorageWriteWarning('projects.json', error);
       return false;
     }
     return true;
   } catch (err) {
-    console.warn('[Supabase Sync] Projects sync notice:', err);
+    logStorageWriteWarning('projects.json', err);
     return false;
   }
 }
@@ -113,7 +191,7 @@ export async function syncProjectsToSupabase(projects: any[]): Promise<boolean> 
  */
 export async function getProjectsFromSupabase(): Promise<any[] | null> {
   try {
-    const { data, error } = await supabaseServerClient.storage
+    const { data, error } = await getReadClient().storage
       .from(SUPABASE_BUCKET_NAME)
       .download('projects/projects.json');
     if (error || !data) return null;
@@ -126,10 +204,59 @@ export async function getProjectsFromSupabase(): Promise<any[] | null> {
 }
 
 /**
+ * Persists custom project categories JSON to Supabase Storage Bucket ('Tech Base Axis Storege')
+ */
+export async function syncProjectCategoriesToSupabase(categories: string[]): Promise<boolean> {
+  if (!hasSupabaseServiceKey) {
+    logStorageWriteWarning('projects/categories.json');
+    return false;
+  }
+  try {
+    const jsonBuffer = Buffer.from(JSON.stringify(categories, null, 2), 'utf8');
+    const { error } = await supabaseServerClient.storage
+      .from(SUPABASE_BUCKET_NAME)
+      .upload('projects/categories.json', jsonBuffer, {
+        contentType: 'application/json',
+        cacheControl: '0',
+        upsert: true
+      });
+    if (error) {
+      logStorageWriteWarning('projects/categories.json', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logStorageWriteWarning('projects/categories.json', err);
+    return false;
+  }
+}
+
+/**
+ * Loads custom project categories directly from Supabase Storage Bucket
+ */
+export async function getProjectCategoriesFromSupabase(): Promise<string[] | null> {
+  try {
+    const { data, error } = await getReadClient().storage
+      .from(SUPABASE_BUCKET_NAME)
+      .download('projects/categories.json');
+    if (error || !data) return null;
+    const text = await data.text();
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed.filter((c) => typeof c === 'string' && c.trim().length > 0) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
  * Persists custom service packages & admin pricing JSON to Supabase Storage Bucket ('Tech Base Axis Storege')
  * Ensures all visitor devices & phones see updated prices globally without auth barriers
  */
 export async function syncPackagesToSupabase(packages: any[]): Promise<boolean> {
+  if (!hasSupabaseServiceKey) {
+    logStorageWriteWarning('packages.json');
+    return false;
+  }
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(packages, null, 2), 'utf8');
     const { error } = await supabaseServerClient.storage
@@ -139,12 +266,12 @@ export async function syncPackagesToSupabase(packages: any[]): Promise<boolean> 
         upsert: true
       });
     if (error) {
-      console.warn('[Supabase Sync] Warning syncing packages.json:', error);
+      logStorageWriteWarning('packages.json', error);
       return false;
     }
     return true;
   } catch (err) {
-    console.warn('[Supabase Sync] Packages sync notice:', err);
+    logStorageWriteWarning('packages.json', err);
     return false;
   }
 }
@@ -154,7 +281,7 @@ export async function syncPackagesToSupabase(packages: any[]): Promise<boolean> 
  */
 export async function getPackagesFromSupabase(): Promise<any[] | null> {
   try {
-    const { data, error } = await supabaseServerClient.storage
+    const { data, error } = await getReadClient().storage
       .from(SUPABASE_BUCKET_NAME)
       .download('packages/packages.json');
     if (error || !data) return null;
@@ -171,6 +298,10 @@ export async function getPackagesFromSupabase(): Promise<any[] | null> {
  * legacy packages/packages.json that older site versions keep overwriting.
  */
 export async function syncPackagesEnvelopeToSupabase(env: any): Promise<boolean> {
+  if (!hasSupabaseServiceKey) {
+    logStorageWriteWarning('packages-v2.json');
+    return false;
+  }
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(env, null, 2), 'utf8');
     const { error } = await supabaseServerClient.storage
@@ -181,19 +312,19 @@ export async function syncPackagesEnvelopeToSupabase(env: any): Promise<boolean>
         upsert: true
       });
     if (error) {
-      console.warn('[Supabase Sync] Warning syncing packages-v2.json:', error);
+      logStorageWriteWarning('packages-v2.json', error);
       return false;
     }
     return true;
   } catch (err) {
-    console.warn('[Supabase Sync] Packages v2 sync notice:', err);
+    logStorageWriteWarning('packages-v2.json', err);
     return false;
   }
 }
 
 export async function getPackagesEnvelopeFromSupabase(): Promise<any | null> {
   try {
-    const { data, error } = await supabaseServerClient.storage
+    const { data, error } = await getReadClient().storage
       .from(SUPABASE_BUCKET_NAME)
       .download('packages/packages-v2.json');
     if (error || !data) return null;
@@ -209,6 +340,10 @@ export async function getPackagesEnvelopeFromSupabase(): Promise<any | null> {
  * Guarantees that across all containers and serverless lambdas, inquiries are synchronized!
  */
 export async function syncInquiriesToSupabase(inquiries: any[]): Promise<boolean> {
+  if (!hasSupabaseServiceKey) {
+    logStorageWriteWarning('inquiries.json');
+    return false;
+  }
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(inquiries, null, 2), 'utf8');
     const { error } = await supabaseServerClient.storage
@@ -219,17 +354,18 @@ export async function syncInquiriesToSupabase(inquiries: any[]): Promise<boolean
         upsert: true
       });
     if (error) {
-      console.warn('[Supabase Sync] Warning syncing inquiries.json:', error.message);
+      logStorageWriteWarning('inquiries.json', error);
       return false;
     }
     return true;
   } catch (err: any) {
-    console.warn('[Supabase Sync] Inquiries sync notice:', err?.message || err);
+    logStorageWriteWarning('inquiries.json', err);
     return false;
   }
 }
 
 export async function getInquiriesFromSupabase(): Promise<any[] | null> {
+  if (!hasSupabaseServiceKey) return null;
   try {
     const { data, error } = await supabaseServerClient.storage
       .from(SUPABASE_BUCKET_NAME)
@@ -243,6 +379,7 @@ export async function getInquiriesFromSupabase(): Promise<any[] | null> {
 }
 
 export async function syncDeletedInquiriesToSupabase(deletedIds: string[]): Promise<boolean> {
+  if (!hasSupabaseServiceKey) return false;
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(deletedIds, null, 2), 'utf8');
     const { error } = await supabaseServerClient.storage
@@ -252,13 +389,19 @@ export async function syncDeletedInquiriesToSupabase(deletedIds: string[]): Prom
         cacheControl: '0',
         upsert: true
       });
-    return !error;
-  } catch (_) {
+    if (error) {
+      logStorageWriteWarning('inquiries/deleted_inquiries.json', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logStorageWriteWarning('inquiries/deleted_inquiries.json', err);
     return false;
   }
 }
 
 export async function getDeletedInquiriesFromSupabase(): Promise<string[] | null> {
+  if (!hasSupabaseServiceKey) return null;
   try {
     const { data, error } = await supabaseServerClient.storage
       .from(SUPABASE_BUCKET_NAME)
@@ -272,6 +415,7 @@ export async function getDeletedInquiriesFromSupabase(): Promise<string[] | null
 }
 
 export async function syncAdminDevicesToSupabase(deviceIds: string[]): Promise<boolean> {
+  if (!hasSupabaseServiceKey) return false;
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(deviceIds, null, 2), 'utf8');
     const { error } = await supabaseServerClient.storage
@@ -281,13 +425,19 @@ export async function syncAdminDevicesToSupabase(deviceIds: string[]): Promise<b
         cacheControl: '0',
         upsert: true
       });
-    return !error;
-  } catch (_) {
+    if (error) {
+      logStorageWriteWarning('admin/devices.json', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logStorageWriteWarning('admin/devices.json', err);
     return false;
   }
 }
 
 export async function getAdminDevicesFromSupabase(): Promise<string[] | null> {
+  if (!hasSupabaseServiceKey) return null;
   try {
     const { data, error } = await supabaseServerClient.storage
       .from(SUPABASE_BUCKET_NAME)
@@ -301,6 +451,7 @@ export async function getAdminDevicesFromSupabase(): Promise<string[] | null> {
 }
 
 export async function syncAdminDataToSupabase(storagePath: string, payload: unknown): Promise<boolean> {
+  if (!hasSupabaseServiceKey) return false;
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(payload, null, 2), 'utf8');
     const { error } = await supabaseServerClient.storage
@@ -310,13 +461,19 @@ export async function syncAdminDataToSupabase(storagePath: string, payload: unkn
         cacheControl: '0',
         upsert: true
       });
-    return !error;
-  } catch (_) {
+    if (error) {
+      logStorageWriteWarning(storagePath, error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logStorageWriteWarning(storagePath, err);
     return false;
   }
 }
 
 export async function getAdminDataFromSupabase<T = any>(storagePath: string): Promise<T | null> {
+  if (!hasSupabaseServiceKey) return null;
   try {
     const { data, error } = await supabaseServerClient.storage
       .from(SUPABASE_BUCKET_NAME)

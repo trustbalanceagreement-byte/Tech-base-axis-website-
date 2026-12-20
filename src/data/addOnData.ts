@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { db, doc, getDoc, setDoc, onSnapshot } from '../lib/firebase';
-import { supabaseAdmin, SUPABASE_STORAGE_BUCKET } from '../lib/supabaseClient';
+import { supabaseAdmin, SUPABASE_STORAGE_BUCKET, HAS_SUPABASE_ADMIN_KEY } from '../lib/supabaseClient';
 
 // ---------------------------------------------------------------------------
 // Admin-editable prices for the booking "Extra Add-ons".
@@ -113,6 +113,7 @@ export async function saveAddOnPrices(prices: AddOnPrices): Promise<boolean> {
   } catch (_) {}
 
   const writeSupabase = async () => {
+    if (!HAS_SUPABASE_ADMIN_KEY) return false;
     try {
       const blob = new Blob([JSON.stringify(env)], { type: 'application/json' });
       const { error } = await supabaseAdmin.storage

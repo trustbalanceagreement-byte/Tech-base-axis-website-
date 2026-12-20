@@ -3,6 +3,11 @@ import { ProjectsHero } from './ProjectsHero';
 import { Project, NavSection } from '../types';
 import { PROJECTS_DATA } from '../data/mockData';
 import { ProjectMediaPlayer } from './ProjectMediaPlayer';
+import {
+  loadSavedProjectCategories,
+  subscribeProjectCategories,
+  mergeCategoriesWithProjects
+} from '../data/projectCategories';
 import { 
   Search, 
   Layers, 
@@ -39,19 +44,33 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  const categories = [
-    'All',
-    'Full-Stack SaaS',
-    'AI & Intelligence',
-    'Cloud & Infra',
-    'Fintech & Web3'
-  ];
+  const [projectCategories, setProjectCategories] = useState<string[]>(() => loadSavedProjectCategories());
+
+  useEffect(() => {
+    return subscribeProjectCategories((list) => {
+      if (list.length > 0) {
+        setProjectCategories(list);
+      }
+    });
+  }, []);
+
+  const sourceProjects = projects || [];
+  const mergedProjectCategories = React.useMemo(
+    () => mergeCategoriesWithProjects(projectCategories, sourceProjects),
+    [projectCategories, sourceProjects]
+  );
+
+  useEffect(() => {
+    if (selectedCategory !== 'All' && !mergedProjectCategories.includes(selectedCategory)) {
+      setSelectedCategory('All');
+    }
+  }, [mergedProjectCategories, selectedCategory]);
+
+  const categories = ['All', ...mergedProjectCategories];
 
   const handleCategorySelect = (cat: string) => {
     setSelectedCategory(cat);
   };
-
-  const sourceProjects = projects || [];
 
   const filteredProjects = sourceProjects.filter((project) => {
     const matchesCategory = selectedCategory === 'All' || project.category === selectedCategory;

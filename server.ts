@@ -37,10 +37,13 @@ import {
   handleCreateRazorpayOrder, 
   handleVerifyRazorpaySignature 
 } from "./server/razorpayHelper.ts";
+import { resolveInstagramMedia } from "./server/instagramMediaHelper.ts";
 import { 
   handleSupabaseUploadStream, 
   syncProjectsToSupabase, 
   getProjectsFromSupabase,
+  syncProjectCategoriesToSupabase,
+  getProjectCategoriesFromSupabase,
   syncPackagesToSupabase,
   getPackagesFromSupabase,
   syncPackagesEnvelopeToSupabase,
@@ -50,6 +53,9 @@ import {
   getActivityDashboard,
   recordActivityEvent,
   deleteActivityUser,
+  getProjectCategoriesList,
+  saveProjectCategoriesList,
+  sanitizeProjectCategories,
   getPackagesEnvelope,
   savePackagesEnvelope,
   isPackagesEnvelope
@@ -269,6 +275,51 @@ app.delete("/api/activity/user", (req, res) => {
   } catch (err: any) {
     console.error("Error deleting activity user:", err);
     res.status(500).json({ error: "Failed to delete user" });
+  }
+});
+
+// GET /api/instagram-media?id=<shortcode> - Official Graph API inline video resolver
+app.get("/api/instagram-media", async (req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=300");
+  try {
+    const id = String(req.query.id || "").trim();
+    const result = await resolveInstagramMedia(id);
+    return res.status(200).json(result);
+  } catch {
+    return res.status(200).json({ playable: false, configured: false });
+  }
+});
+
+// GET /api/project-categories - Shared public project categories
+app.get("/api/project-categories", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const supaCats = await getProjectCategoriesFromSupabase();
+    const cleanedSupa = sanitizeProjectCategories(supaCats);
+    if (cleanedSupa.length > 0) {
+      saveProjectCategoriesList(cleanedSupa);
+      return res.status(200).json({ success: true, categories: cleanedSupa });
+    }
+    return res.status(200).json({ success: true, categories: getProjectCategoriesList() });
+  } catch {
+    return res.status(200).json({ success: true, categories: getProjectCategoriesList() });
+  }
+});
+
+// POST /api/project-categories - Admin-authenticated save & cloud sync
+app.post("/api/project-categories", async (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: true });
+  if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  try {
+    const rawList = Array.isArray(req.body) ? req.body : req.body?.categories;
+    const saved = saveProjectCategoriesList(rawList);
+    if (saved.length === 0) {
+      return res.status(400).json({ error: "At least one valid category name is required." });
+    }
+    const cloudSynced = await syncProjectCategoriesToSupabase(saved);
+    return res.status(200).json({ success: true, categories: saved, cloudSynced });
+  } catch (err: any) {
+    return res.status(400).json({ error: err?.message || "Invalid categories payload" });
   }
 });
 

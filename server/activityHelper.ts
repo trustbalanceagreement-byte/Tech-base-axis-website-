@@ -692,6 +692,60 @@ export function saveProjectsList(projects: any[]): boolean {
   }
 }
 
+export const DEFAULT_PROJECT_CATEGORIES: string[] = [
+  'Full-Stack SaaS',
+  'AI & Intelligence',
+  'Cloud & Infra',
+  'Fintech & Web3'
+];
+
+const projectCategoriesFilePath = path.join(dataDir, 'project_categories.json');
+
+export function sanitizeProjectCategories(input: any): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of input) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (key === 'all' || seen.has(key)) continue;
+    seen.add(key);
+    result.push(cleaned);
+    if (result.length >= 50) break;
+  }
+  return result;
+}
+
+export function getProjectCategoriesList(): string[] {
+  try {
+    if (fs.existsSync(projectCategoriesFilePath)) {
+      const raw = fs.readFileSync(projectCategoriesFilePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      const cleaned = sanitizeProjectCategories(parsed);
+      if (cleaned.length > 0) return cleaned;
+    }
+  } catch (err) {
+    console.error('Error reading project categories file:', err);
+  }
+  return [...DEFAULT_PROJECT_CATEGORIES];
+}
+
+export function saveProjectCategoriesList(categories: any[]): string[] {
+  const cleaned = sanitizeProjectCategories(categories);
+  if (cleaned.length === 0) return [];
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    fs.writeFileSync(projectCategoriesFilePath, JSON.stringify(cleaned, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Error saving project categories list:', err);
+  }
+  return cleaned;
+}
+
 export function getPackagesList(): any[] {
   try {
     if (fs.existsSync(packagesFilePath)) {

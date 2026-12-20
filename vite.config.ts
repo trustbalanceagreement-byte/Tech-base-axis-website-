@@ -42,6 +42,9 @@ import {
   deleteActivityUser,
   getProjectsList,
   saveProjectsList,
+  getProjectCategoriesList,
+  saveProjectCategoriesList,
+  sanitizeProjectCategories,
   getPackagesList,
   savePackagesList,
   getPackagesEnvelope,
@@ -53,10 +56,13 @@ import {
   handleCreateRazorpayOrder,
   handleVerifyRazorpaySignature
 } from './server/razorpayHelper';
+import { resolveInstagramMedia } from './server/instagramMediaHelper';
 import { 
   handleSupabaseUploadStream,
   syncProjectsToSupabase,
   getProjectsFromSupabase,
+  syncProjectCategoriesToSupabase,
+  getProjectCategoriesFromSupabase,
   syncPackagesToSupabase,
   getPackagesFromSupabase,
   syncPackagesEnvelopeToSupabase,
@@ -68,6 +74,30 @@ import {
   updateInquiry,
   deleteInquiry
 } from './server/inquiryHelper';
+import {
+  acknowledgeCredoConfirmation,
+  deleteCredoConfirmation,
+  ensureCredoHydrated,
+  getCredoConfirmationsList,
+  getSafeCredoIntegrationConfig,
+  processCredoWebhook,
+  pullMissedCredoConfirmations,
+  updateCredoInternalNotes
+} from './server/credoPartnerService';
+
+function readRawBody(req: any, maxBytes = 10 * 1024 * 1024): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      total += buf.length;
+      if (total <= maxBytes) chunks.push(buf);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
 
 function readJsonBody(req: any): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -279,6 +309,79 @@ function onesignalDevApiPlugin(): Plugin {
           return;
         }
 
+        res.statusCode = 405;
+        res.end(JSON.stringify({ error: 'Method not allowed' }));
+      });
+
+      // Official Instagram Graph API inline video resolver (zero redirect when token configured)
+      server.middlewares.use('/api/instagram-media', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        if (req.method !== 'GET') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+        try {
+          const parsedUrl = new URL(req.url || '', 'http://localhost');
+          const id = parsedUrl.searchParams.get('id') || '';
+          const result = await resolveInstagramMedia(id);
+          res.statusCode = 200;
+          res.end(JSON.stringify(result));
+        } catch {
+          res.statusCode = 200;
+          res.end(JSON.stringify({ playable: false, configured: false }));
+        }
+      });
+
+      // Public & Admin Project Categories Sync
+      server.middlewares.use('/api/project-categories', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'GET') {
+          try {
+            const supaCats = await getProjectCategoriesFromSupabase();
+            const cleanedSupa = sanitizeProjectCategories(supaCats);
+            if (cleanedSupa.length > 0) {
+              saveProjectCategoriesList(cleanedSupa);
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, categories: cleanedSupa }));
+              return;
+            }
+            const localCats = getProjectCategoriesList();
+            res.statusCode = 200;
+            res.end(JSON.stringify({ success: true, categories: localCats }));
+          } catch (err: any) {
+            res.statusCode = 200;
+            res.end(JSON.stringify({ success: true, categories: getProjectCategoriesList() }));
+          }
+          return;
+        }
+        if (req.method === 'POST') {
+          const auth = verifyAdminRequest(req, { requireCsrf: true });
+          if (!auth.ok) {
+            res.statusCode = auth.status;
+            res.end(JSON.stringify({ error: auth.error }));
+            return;
+          }
+          try {
+            const payload = await readJsonBody(req);
+            const rawList = Array.isArray(payload) ? payload : payload?.categories;
+            const saved = saveProjectCategoriesList(rawList);
+            if (saved.length === 0) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: 'At least one valid category name is required.' }));
+              return;
+            }
+            const cloudSynced = await syncProjectCategoriesToSupabase(saved);
+            res.statusCode = 200;
+            res.end(JSON.stringify({ success: true, categories: saved, cloudSynced }));
+          } catch (err: any) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: err?.message || 'Invalid categories payload' }));
+          }
+          return;
+        }
         res.statusCode = 405;
         res.end(JSON.stringify({ error: 'Method not allowed' }));
       });
@@ -993,6 +1096,164 @@ function onesignalDevApiPlugin(): Plugin {
           res.statusCode = 500;
           res.end(JSON.stringify({ error: err?.message || 'Server error during payment verification' }));
         }
+      });
+
+      // CREDO TECH PARTNER INTEGRATION (STRICT ONE-WAY TECHNOLOGY-ONLY)
+      server.middlewares.use('/api/credo-webhook', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+          return;
+        }
+        const ip = getClientIp(req);
+        const limit = checkRateLimit(`credo_webhook:${ip}`, 120, 60 * 1000);
+        if (!limit.allowed) {
+          res.setHeader('Retry-After', String(limit.retryAfterSec));
+          res.statusCode = 429;
+          res.end(JSON.stringify({ ok: false, error: 'Too many webhook requests.' }));
+          return;
+        }
+        try {
+          const rawBody = await readRawBody(req);
+          let parsedBody: any = undefined;
+          try {
+            parsedBody = rawBody ? JSON.parse(rawBody) : {};
+          } catch {
+            parsedBody = undefined;
+          }
+          const result = await processCredoWebhook({
+            rawBody,
+            parsedBody,
+            signatureHeader: req.headers['x-credo-signature-256'],
+            onNewConfirmation: async (conf) => {
+              await dispatchAdminNotification({
+                eventType: 'credo_technology_booking',
+                idempotencyKey: `credo_technology_booking:${conf.confirmationCode}`,
+                eventId: conf.confirmationCode,
+                bookingId: conf.confirmationCode,
+                clientName: conf.client.name,
+                email: conf.client.email,
+                phone: conf.client.phone,
+                company: conf.client.companyOrRole || conf.sourcePlatform,
+                packageName: conf.package.packageName,
+                service: conf.package.service,
+                budgetRange: conf.package.budget,
+                packagePrice: conf.package.estimatedValueInr,
+                details: `[Credo Tech • ${conf.confirmationCode}] ${conf.package.notes || conf.package.service}${conf.client.location ? ` (${conf.client.location})` : ''}`,
+                timestamp: conf.confirmedAt
+              }).catch(() => {});
+            }
+          });
+          res.statusCode = result.status;
+          res.end(JSON.stringify(result.body));
+        } catch (err: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ ok: false, error: err?.message || 'Webhook processing error' }));
+        }
+      });
+
+      server.middlewares.use('/api/admin/credo/confirmations', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'GET') {
+          const auth = verifyAdminRequest(req, { requireCsrf: false });
+          if (!auth.ok) {
+            res.statusCode = auth.status;
+            res.end(JSON.stringify({ error: auth.error }));
+            return;
+          }
+          await ensureCredoHydrated();
+          res.statusCode = 200;
+          res.end(JSON.stringify({
+            success: true,
+            confirmations: getCredoConfirmationsList(),
+            config: getSafeCredoIntegrationConfig()
+          }));
+          return;
+        }
+        if (req.method === 'DELETE') {
+          const auth = verifyAdminRequest(req, { requireCsrf: true });
+          if (!auth.ok) {
+            res.statusCode = auth.status;
+            res.end(JSON.stringify({ error: auth.error }));
+            return;
+          }
+          const url = new URL(req.url || '', 'http://localhost');
+          const body = await readJsonBody(req).catch(() => ({}));
+          const code = String(url.searchParams.get('confirmationCode') || body?.confirmationCode || '').trim();
+          const result = await deleteCredoConfirmation(code, auth.session.email);
+          res.statusCode = result.ok ? 200 : 404;
+          res.end(JSON.stringify(result));
+          return;
+        }
+        res.statusCode = 405;
+        res.end(JSON.stringify({ error: 'Method not allowed' }));
+      });
+
+      server.middlewares.use('/api/admin/credo/sync', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+        const auth = verifyAdminRequest(req, { requireCsrf: true });
+        if (!auth.ok) {
+          res.statusCode = auth.status;
+          res.end(JSON.stringify({ error: auth.error }));
+          return;
+        }
+        const result = await pullMissedCredoConfirmations(auth.session.email);
+        res.statusCode = result.status;
+        res.end(JSON.stringify(result));
+      });
+
+      server.middlewares.use('/api/admin/credo/acknowledge', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+        const auth = verifyAdminRequest(req, { requireCsrf: true });
+        if (!auth.ok) {
+          res.statusCode = auth.status;
+          res.end(JSON.stringify({ error: auth.error }));
+          return;
+        }
+        const body = await readJsonBody(req).catch(() => ({}));
+        const result = await acknowledgeCredoConfirmation({
+          confirmationCode: body?.confirmationCode,
+          status: body?.status,
+          note: body?.note,
+          actorEmail: auth.session.email
+        });
+        res.statusCode = result.status;
+        res.end(JSON.stringify(result));
+      });
+
+      server.middlewares.use('/api/admin/credo/notes', async (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'PUT') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method not allowed' }));
+          return;
+        }
+        const auth = verifyAdminRequest(req, { requireCsrf: true });
+        if (!auth.ok) {
+          res.statusCode = auth.status;
+          res.end(JSON.stringify({ error: auth.error }));
+          return;
+        }
+        const body = await readJsonBody(req).catch(() => ({}));
+        const result = await updateCredoInternalNotes(
+          body?.confirmationCode,
+          body?.internalNotes || '',
+          auth.session.email
+        );
+        res.statusCode = result.ok ? 200 : 400;
+        res.end(JSON.stringify(result));
       });
     },
   };

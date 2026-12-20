@@ -190,7 +190,7 @@ export const PACKAGES_STORAGE_KEY = 'tech_base_axis_packages_v2_envelope';
 export const DELETED_PACKAGES_STORAGE_KEY = 'tech_base_axis_deleted_packages_v1';
 
 import { db, doc, getDoc, setDoc, onSnapshot } from '../lib/firebase';
-import { supabaseAdmin, SUPABASE_STORAGE_BUCKET } from '../lib/supabaseClient';
+import { supabaseAdmin, SUPABASE_STORAGE_BUCKET, HAS_SUPABASE_ADMIN_KEY } from '../lib/supabaseClient';
 
 export const SUPABASE_PACKAGES_URL = 'https://httjpsskqtgjtmjgrjgs.supabase.co/storage/v1/object/public/Tech%20Base%20Axis%20Storege/packages/packages-v2.json';
 const SUPABASE_PACKAGES_PATH = 'packages/packages-v2.json';
@@ -509,6 +509,7 @@ export async function savePackages(packages: ServicePackage[], deletedId?: strin
 
   // 1. Cloud writes in parallel; each reports whether it really succeeded
   const writeSupabase = async (): Promise<boolean> => {
+    if (!HAS_SUPABASE_ADMIN_KEY) return false;
     try {
       const blob = new Blob([JSON.stringify(env, null, 2)], { type: 'application/json' });
       const { error } = await supabaseAdmin.storage

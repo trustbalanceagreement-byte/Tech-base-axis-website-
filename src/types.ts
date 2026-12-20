@@ -11,7 +11,7 @@ export interface Project {
   id: string;
   title: string;
   subtitle: string;
-  category: 'Full-Stack SaaS' | 'AI & Intelligence' | 'Cloud & Infra' | 'Fintech & Web3';
+  category: string;
   description: string;
   fullOverview: string;
   architectureHighlights: string[];

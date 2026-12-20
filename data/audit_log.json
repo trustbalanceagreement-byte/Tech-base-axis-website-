@@ -1,5 +1,11 @@
 [
   {
+    "timestamp": "2026-12-18T19:19:22.719Z",
+    "action": "credo_webhook_rejected",
+    "status": "denied",
+    "detail": "Missing or malformed X-Credo-Signature-256 header."
+  },
+  {
     "timestamp": "2026-12-17T17:40:00.036Z",
     "action": "credo_confirmation_deleted",
     "actorEmail": "smoke-test",

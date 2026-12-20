@@ -117,6 +117,27 @@ export const AdminCredoConfirmations: React.FC<AdminCredoConfirmationsProps> = (
   const [ackNoteDraft, setAckNoteDraft] = useState<string>('');
   const [savingNotes, setSavingNotes] = useState<boolean>(false);
 
+  const onCountChangeRef = React.useRef(onCountChange);
+  const lastReportedCountsRef = React.useRef<{ newCount: number; totalCount: number } | null>(null);
+  const didInitialLoadRef = React.useRef<boolean>(false);
+
+  useEffect(() => {
+    onCountChangeRef.current = onCountChange;
+  }, [onCountChange]);
+
+  const reportCounts = useCallback((list: CredoConfirmationItem[]) => {
+    const cb = onCountChangeRef.current;
+    if (!cb) return;
+    const newCount = list.filter((c) => c.status === 'received').length;
+    const totalCount = list.length;
+    const prev = lastReportedCountsRef.current;
+    if (prev && prev.newCount === newCount && prev.totalCount === totalCount) {
+      return;
+    }
+    lastReportedCountsRef.current = { newCount, totalCount };
+    cb(newCount, totalCount);
+  }, []);
+
   const notify = useCallback(
     (msg: string) => {
       if (onToast) onToast(msg);
@@ -136,6 +157,11 @@ export const AdminCredoConfirmations: React.FC<AdminCredoConfirmationsProps> = (
           headers: getAdminAuthHeaders(),
           cache: 'no-store'
         });
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          setErrorMsg('Credo Tech status API returned a non-JSON response. Please refresh or redeploy.');
+          return;
+        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           setErrorMsg(data?.error || 'Could not load Credo Tech confirmations.');
@@ -146,23 +172,24 @@ export const AdminCredoConfirmations: React.FC<AdminCredoConfirmationsProps> = (
           : [];
         setConfirmations(list);
         if (data?.config) setConfig(data.config);
-        if (onCountChange) {
-          const newCount = list.filter((c) => c.status === 'received').length;
-          onCountChange(newCount, list.length);
-        }
+        reportCounts(list);
       } catch (err: any) {
         setErrorMsg(err?.message || 'Network error loading Credo Tech confirmations.');
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [onCountChange]
+    [reportCounts]
   );
 
-  useEffect(() => {
+  const handleManualRefresh = useCallback(() => {
     loadConfirmations(false);
-    const timer = setInterval(() => loadConfirmations(true), 15000);
-    return () => clearInterval(timer);
+  }, [loadConfirmations]);
+
+  useEffect(() => {
+    if (didInitialLoadRef.current) return;
+    didInitialLoadRef.current = true;
+    loadConfirmations(false);
   }, [loadConfirmations]);
 
   const handlePullMissed = async () => {
@@ -392,7 +419,7 @@ export const AdminCredoConfirmations: React.FC<AdminCredoConfirmationsProps> = (
                 </span>
               </div>
               <p className="text-xs text-neutral-400 font-mono leading-relaxed">
-                Verified booking confirmations dispatched from credotech.in (`technology.booking.confirmed`). Non-Technology sectors are strictly excluded.
+                Verified booking confirmations dispatched from credotech.in (<code className="text-sky-300">technology.booking.confirmed</code>). Non-Technology sectors are strictly excluded.
               </p>
             </div>
           </div>
@@ -414,10 +441,10 @@ export const AdminCredoConfirmations: React.FC<AdminCredoConfirmationsProps> = (
 
             <button
               type="button"
-              onClick={() => loadConfirmations(false)}
+              onClick={handleManualRefresh}
               disabled={loading}
               className="px-3.5 py-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-300 hover:text-white text-xs font-mono flex items-center gap-1.5 cursor-pointer"
-              title="Reload saved Credo Tech bookings"
+              title="Manually reload saved Credo Tech bookings"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -449,11 +476,33 @@ export const AdminCredoConfirmations: React.FC<AdminCredoConfirmationsProps> = (
             <div className="flex items-center gap-1.5">
               <span
                 className={`w-2 h-2 rounded-full ${
-                  config?.webhookSecretConfigured ? 'bg-emerald-400' : 'bg-amber-400'
+                  !config
+                    ? loading
+                      ? 'bg-neutral-500 animate-pulse'
+                      : 'bg-rose-400'
+                    : config.webhookSecretConfigured
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400'
                 }`}
               />
-              <span className={config?.webhookSecretConfigured ? 'text-emerald-300 font-bold' : 'text-amber-300'}>
-                {config?.webhookSecretConfigured ? 'Configured (HMAC-SHA256)' : 'Not Set in Env'}
+              <span
+                className={
+                  !config
+                    ? loading
+                      ? 'text-neutral-400'
+                      : 'text-rose-300'
+                    : config.webhookSecretConfigured
+                    ? 'text-emerald-300 font-bold'
+                    : 'text-amber-300'
+                }
+              >
+                {!config
+                  ? loading
+                    ? 'Checking...'
+                    : 'Status Unavailable'
+                  : config.webhookSecretConfigured
+                  ? 'Configured (HMAC-SHA256)'
+                  : 'Not Set in Env'}
               </span>
             </div>
           </div>
@@ -463,11 +512,33 @@ export const AdminCredoConfirmations: React.FC<AdminCredoConfirmationsProps> = (
             <div className="flex items-center gap-1.5">
               <span
                 className={`w-2 h-2 rounded-full ${
-                  config?.partnerApiKeyConfigured ? 'bg-emerald-400' : 'bg-amber-400'
+                  !config
+                    ? loading
+                      ? 'bg-neutral-500 animate-pulse'
+                      : 'bg-rose-400'
+                    : config.partnerApiKeyConfigured
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400'
                 }`}
               />
-              <span className={config?.partnerApiKeyConfigured ? 'text-emerald-300 font-bold' : 'text-amber-300'}>
-                {config?.partnerApiKeyConfigured ? 'Configured (Sync Ready)' : 'Not Set in Env'}
+              <span
+                className={
+                  !config
+                    ? loading
+                      ? 'text-neutral-400'
+                      : 'text-rose-300'
+                    : config.partnerApiKeyConfigured
+                    ? 'text-emerald-300 font-bold'
+                    : 'text-amber-300'
+                }
+              >
+                {!config
+                  ? loading
+                    ? 'Checking...'
+                    : 'Status Unavailable'
+                  : config.partnerApiKeyConfigured
+                  ? 'Configured (Sync Ready)'
+                  : 'Not Set in Env'}
               </span>
             </div>
           </div>
@@ -541,7 +612,7 @@ export const AdminCredoConfirmations: React.FC<AdminCredoConfirmationsProps> = (
           <ShieldCheck className="w-8 h-8 text-neutral-600 mx-auto" />
           <div className="text-sm font-bold text-white">No Credo Tech Technology Confirmations Yet</div>
           <p className="text-xs font-mono text-neutral-500 max-w-md mx-auto">
-            Incoming `technology.booking.confirmed` webhooks from credotech.in appear here automatically, or click "Pull Missed Confirmations" to sync missed records.
+            Incoming <code className="text-neutral-300">technology.booking.confirmed</code> webhooks from credotech.in appear here automatically, or click &quot;Pull Missed Confirmations&quot; to sync missed records.
           </p>
         </div>
       ) : (
