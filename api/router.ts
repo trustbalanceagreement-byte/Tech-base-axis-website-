@@ -676,6 +676,7 @@ export default async function handler(req: any, res: any) {
 
     if (subpath === '/projects') {
       if (req.method === 'GET') {
+        res.setHeader('Cache-Control', 'no-store');
         const cloud = await getProjectsFromSupabase();
         return res.status(200).json(cloud || getProjectsList());
       }

@@ -80,7 +80,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
   const [formId, setFormId] = useState<string>('');
   const [formTitle, setFormTitle] = useState<string>('');
   const [formSubtitle, setFormSubtitle] = useState<string>('');
-  const [formCategory, setFormCategory] = useState<Project['category']>('Full-Stack SaaS');
+  const [formCategory, setFormCategory] = useState<Project['category']>('');
   const [formStatus, setFormStatus] = useState<Project['status']>('Production');
   const [formYear, setFormYear] = useState<string>('2026');
   const [formFeatured, setFormFeatured] = useState<boolean>(true);
@@ -276,7 +276,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     setFormId(`proj-${Date.now()}`);
     setFormTitle('');
     setFormSubtitle('');
-    setFormCategory(projectCategories[0] || DEFAULT_PROJECT_CATEGORIES[0]);
+    setFormCategory(projectCategories[0] || '');
     setFormStatus('Production');
     setCategoryMenuOpen(false);
     setIsAddingCategory(false);
@@ -342,7 +342,8 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     setFormDemoUrl(proj.demoUrl || '');
     setFormGithubUrl(proj.githubUrl || '');
     setFormTechStack(proj.techStack.join(', '));
-    setFormImageUrl(proj.imageUrl || '');
+    const hasSavedVideo = Boolean(proj.videoUrl && proj.videoUrl.trim().length > 0);
+    setFormImageUrl(hasSavedVideo ? '' : (proj.imageUrl || ''));
     setFormVideoUrl(proj.videoUrl || '');
     setFormMediaSource(proj.mediaSource);
     setFormStoragePath(proj.storagePath);
@@ -534,11 +535,12 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     }
 
     let detectedMediaType: Project['mediaType'] = 'image';
-    if (finalImageUrl && finalVideoUrl) {
-      detectedMediaType = 'both';
-    } else if (finalVideoUrl) {
+    if (finalVideoUrl.trim()) {
+      // Strictly ONE media mode: video URL replaces any old imageUrl
+      finalImageUrl = '';
       detectedMediaType = 'video';
-    } else if (finalImageUrl) {
+    } else if (finalImageUrl.trim()) {
+      finalVideoUrl = '';
       detectedMediaType = 'image';
     }
 
@@ -1149,7 +1151,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                         <div className="rounded-xl overflow-hidden border border-neutral-800 bg-black">
                           <ProjectMediaPlayer
                             videoUrl={formVideoUrl}
-                            imageUrl={formImageUrl}
+                            imageUrl={undefined}
                             title={formTitle || 'Preview'}
                             compact={true}
                           />
@@ -1435,7 +1437,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                         <div className="rounded-xl overflow-hidden border border-neutral-800 bg-black">
                           <ProjectMediaPlayer
                             videoUrl={formVideoUrl}
-                            imageUrl={formImageUrl}
+                            imageUrl={undefined}
                             title={formTitle || 'Preview'}
                             compact={true}
                           />
@@ -1513,7 +1515,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                     aria-haspopup="listbox"
                     aria-expanded={categoryMenuOpen}
                   >
-                    <span className="truncate">{formCategory || projectCategories[0] || DEFAULT_PROJECT_CATEGORIES[0]}</span>
+                    <span className="truncate">{formCategory || projectCategories[0] || 'Select Category'}</span>
                     <ChevronDown
                       className={`w-4 h-4 text-neutral-400 shrink-0 transition-transform duration-200 ${
                         categoryMenuOpen ? 'rotate-180 text-[#e61e2b]' : ''

@@ -692,12 +692,7 @@ export function saveProjectsList(projects: any[]): boolean {
   }
 }
 
-export const DEFAULT_PROJECT_CATEGORIES: string[] = [
-  'Full-Stack SaaS',
-  'AI & Intelligence',
-  'Cloud & Infra',
-  'Fintech & Web3'
-];
+export const DEFAULT_PROJECT_CATEGORIES: string[] = [];
 
 const projectCategoriesFilePath = path.join(dataDir, 'project_categories.json');
 

@@ -1,12 +1,14 @@
 import { db, doc, getDoc, setDoc, onSnapshot } from '../lib/firebase';
 import { ensureAdminSessionFromServer, getAdminAuthHeaders } from '../utils/adminPush';
 
-export const DEFAULT_PROJECT_CATEGORIES: string[] = [
+const LEGACY_DEFAULT_PROJECT_CATEGORIES: string[] = [
   'Full-Stack SaaS',
   'AI & Intelligence',
   'Cloud & Infra',
   'Fintech & Web3'
 ];
+
+export const DEFAULT_PROJECT_CATEGORIES: string[] = [];
 
 export const PROJECT_CATEGORIES_STORAGE_KEY = 'tech_base_axis_project_categories_v1';
 const PROJECT_CATEGORIES_ENV_KEY = 'tech_base_axis_project_categories_env_v1';
@@ -43,9 +45,10 @@ export function sanitizeCategories(input: unknown): string[] {
 }
 
 export function isDefaultCategoriesList(categories: string[]): boolean {
-  if (categories.length !== DEFAULT_PROJECT_CATEGORIES.length) return false;
+  if (categories.length === 0) return true;
+  if (categories.length !== LEGACY_DEFAULT_PROJECT_CATEGORIES.length) return false;
   return categories.every(
-    (c, idx) => c.toLowerCase() === DEFAULT_PROJECT_CATEGORIES[idx].toLowerCase()
+    (c, idx) => c.toLowerCase() === LEGACY_DEFAULT_PROJECT_CATEGORIES[idx].toLowerCase()
   );
 }
 

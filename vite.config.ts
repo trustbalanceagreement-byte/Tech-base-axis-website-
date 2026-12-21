@@ -392,22 +392,35 @@ function onesignalDevApiPlugin(): Plugin {
           try {
             const list = getProjectsList();
             if (Array.isArray(list) && list.length > 0) {
+              res.setHeader('Cache-Control', 'no-store');
               res.setHeader('Content-Type', 'application/json');
               res.statusCode = 200;
               res.end(JSON.stringify(list));
               return;
             }
 
-            // Fallback to Supabase cloud storage bucket
+            // If local projects.json already exists on disk (e.g. explicitly cleared to []), return []
+            const localProjectsPath = path.join(process.cwd(), 'data', 'projects.json');
+            if (fs.existsSync(localProjectsPath)) {
+              res.setHeader('Cache-Control', 'no-store');
+              res.setHeader('Content-Type', 'application/json');
+              res.statusCode = 200;
+              res.end(JSON.stringify(Array.isArray(list) ? list : []));
+              return;
+            }
+
+            // Fallback to Supabase cloud storage bucket only when no local file exists yet
             const supaList = await getProjectsFromSupabase();
             if (Array.isArray(supaList) && supaList.length > 0) {
               saveProjectsList(supaList);
+              res.setHeader('Cache-Control', 'no-store');
               res.setHeader('Content-Type', 'application/json');
               res.statusCode = 200;
               res.end(JSON.stringify(supaList));
               return;
             }
 
+            res.setHeader('Cache-Control', 'no-store');
             res.setHeader('Content-Type', 'application/json');
             res.statusCode = 200;
             res.end(JSON.stringify([]));

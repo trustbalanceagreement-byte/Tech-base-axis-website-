@@ -205,8 +205,8 @@ export function parseMediaUrl(raw?: string): ParsedMediaInfo | null {
     };
   }
 
-  // 8. Facebook Reel / Watch / Video
-  if (/(?:facebook\.com\/(?:reel\/|watch|.*\/videos\/)|fb\.watch\/)/i.test(trimmed)) {
+  // 8. Facebook Reel / Watch / Share / Video
+  if (/(?:facebook\.com\/(?:reel\/|watch|share\/[rv]\/|.*\/videos\/)|fb\.watch\/)/i.test(trimmed)) {
     return {
       platform: 'facebook',
       label: 'Facebook Video',
@@ -268,22 +268,8 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
   const hasImage = Boolean(imageUrl && imageUrl.trim().length > 0);
   const hasVideo = Boolean(videoUrl && videoUrl.trim().length > 0);
 
-  // If both exist, default to video; if only one exists, pick that
-  const [activeMedia, setActiveMedia] = useState<'video' | 'image'>(
-    hasVideo ? 'video' : 'image'
-  );
-
-  // Sync activeMedia state whenever props change so it never glitches
-  React.useEffect(() => {
-    if (hasVideo && !hasImage) {
-      setActiveMedia('video');
-    } else if (hasImage && !hasVideo) {
-      setActiveMedia('image');
-    } else if (hasVideo && hasImage) {
-      // keep current selection if valid, otherwise prefer video
-      setActiveMedia((prev) => (prev ? prev : 'video'));
-    }
-  }, [hasVideo, hasImage, videoUrl, imageUrl]);
+  // Strictly ONE media mode: if a video/embed URL exists show ONLY video; otherwise show ONLY image.
+  const activeMedia: 'video' | 'image' = hasVideo ? 'video' : 'image';
 
   const parsedVideo = hasVideo ? parseMediaUrl(videoUrl) : null;
   const instagramData = parsedVideo?.instagram || null;
@@ -330,69 +316,31 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
     return null;
   }
 
+  const isFacebookReel = Boolean(
+    parsedVideo?.platform === 'facebook' &&
+      videoUrl &&
+      /facebook\.com\/(?:reel\/|share\/r\/)/i.test(videoUrl)
+  );
+
   return (
-    <div className={`relative w-full rounded-xl overflow-hidden bg-neutral-950 border border-neutral-800/80 group ${className}`}>
-      {/* Media Type Switcher (if both image and video are provided) */}
-      {hasImage && hasVideo && (
-        <div className="absolute top-2.5 left-2.5 z-30 flex items-center bg-black/80 backdrop-blur-md rounded-lg p-0.5 border border-white/10 shadow-lg">
-          <button
-            type="button"
-            onClick={() => setActiveMedia('video')}
-            className={`px-2 sm:px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-              activeMedia === 'video'
-                ? 'bg-[#e61e2b] text-white shadow-sm'
-                : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            {instagramData ? (
-              <>
-                <Instagram className="w-3 h-3 text-pink-400" />
-                <span>Reel</span>
-              </>
-            ) : (
-              <>
-                <Video className="w-3 h-3" />
-                <span>Video</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveMedia('image')}
-            className={`px-2 sm:px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-              activeMedia === 'image'
-                ? 'bg-[#e61e2b] text-white shadow-sm'
-                : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            <ImageIcon className="w-3 h-3" />
-            <span>Photo</span>
-          </button>
-        </div>
-      )}
-
+    <div className={`relative w-full rounded-xl overflow-hidden bg-neutral-950 group ${className}`}>
       {/* 1. INSTAGRAM REEL / POST MEDIA PLAYER - Inline native MP4 (via Graph API) or strictly non-redirecting iframe */}
       {activeMedia === 'video' && instagramData && (
         <InstagramReelPlayer
           type={instagramData.type}
           id={instagramData.id}
           title={title}
-          posterUrl={imageUrl}
+          posterUrl={undefined}
           compact={compact}
         />
       )}
 
       {/* 2. YOUTUBE VIDEO PLAYER */}
       {activeMedia === 'video' && youTubeId && !instagramData && (
-        <div className="relative w-full aspect-video bg-black">
-          <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/80 backdrop-blur-md border border-red-600/30 text-[10px] font-mono text-red-400 pointer-events-none">
-            <Youtube className="w-3 h-3" />
-            <span>YouTube HD</span>
-          </div>
+        <div className="relative w-full aspect-video bg-black overflow-hidden">
           <iframe
             src={`https://www.youtube-nocookie.com/embed/${youTubeId}?rel=0&modestbranding=1&playsinline=1`}
-            className="w-full h-full border-0 rounded-xl"
+            className="w-full h-full block border-0"
             referrerPolicy="no-referrer-when-downgrade"
             sandbox="allow-scripts allow-same-origin allow-presentation"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -404,10 +352,10 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
 
       {/* 2.5 VIMEO VIDEO PLAYER */}
       {activeMedia === 'video' && vimeoId && !instagramData && !youTubeId && (
-        <div className="relative w-full aspect-video bg-black">
+        <div className="relative w-full aspect-video bg-black overflow-hidden">
           <iframe
             src={`https://player.vimeo.com/video/${vimeoId}?autoplay=0&title=0&byline=0`}
-            className="w-full h-full border-0 rounded-xl"
+            className="w-full h-full block border-0"
             referrerPolicy="no-referrer-when-downgrade"
             sandbox="allow-scripts allow-same-origin allow-presentation"
             allow="autoplay; fullscreen; picture-in-picture"
@@ -421,20 +369,17 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
       {activeMedia === 'video' && isIframeEmbed && parsedVideo?.embedUrl && (
         <div
           className={`relative w-full bg-black overflow-hidden ${
-            parsedVideo.platform === 'facebook'
+            isFacebookReel
               ? compact
                 ? 'h-[400px] sm:h-[460px]'
                 : 'h-[440px] sm:h-[540px]'
               : 'aspect-video'
           }`}
         >
-          <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/80 backdrop-blur-md border border-neutral-700/60 text-[10px] font-mono text-neutral-200 pointer-events-none">
-            <Film className="w-3 h-3 text-[#e61e2b]" />
-            <span>{parsedVideo.label}</span>
-          </div>
           <iframe
             src={parsedVideo.embedUrl}
-            className="w-full h-full border-0 rounded-xl bg-black"
+            className="w-full h-full block border-0 bg-black"
+            scrolling="no"
             referrerPolicy="no-referrer-when-downgrade"
             sandbox="allow-scripts allow-same-origin allow-presentation"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"

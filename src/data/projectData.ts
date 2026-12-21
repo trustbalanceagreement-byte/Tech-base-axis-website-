@@ -183,370 +183,521 @@ export const SAMPLE_PROJECT_TEMPLATES: Project[] = [
   }
 ];
 
-import { db, collection, getDocs, setDoc, doc, deleteDoc, onSnapshot } from '../lib/firebase';
+import { db, collection, getDocs, getDoc, setDoc, doc, deleteDoc, onSnapshot } from '../lib/firebase';
 import { supabaseAdmin, SUPABASE_STORAGE_BUCKET, HAS_SUPABASE_ADMIN_KEY } from '../lib/supabaseClient';
 
 export const PROJECTS_STORAGE_KEY = 'tech_base_axis_projects_v5';
+export const PROJECTS_ENV_KEY = 'tech_base_axis_projects_env_v2';
+export const PROJECTS_DELETED_IDS_KEY = 'tech_base_axis_projects_deleted_ids_v1';
 export const PROJECTS_INITIALIZED_KEY = 'tech_base_axis_projects_initialized';
 
-/**
- * Loads saved projects from localStorage if available, or returns empty list.
- * Permanently prevents auto-restoring sample projects.
- */
-export function loadSavedProjects(): Project[] {
+// Uses the deployed public-read/write Firestore collection (same proven pattern as projectCategories.ts)
+// so real-time creates, edits, media swaps, and deletions sync across every device, phone, incognito tab, and Vercel deployment.
+const FIRESTORE_STATE_COLLECTION = 'packages_v2';
+const FIRESTORE_STATE_DOC = 'projects_state';
+
+interface ProjectsEnvelope {
+  v: 2;
+  rev: number;
+  projects: Project[];
+  deletedIds: string[];
+  explicitlyCleared?: boolean;
+  updatedAt?: string;
+}
+
+function readDeletedIds(): string[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+    const raw = localStorage.getItem(PROJECTS_DELETED_IDS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed;
+        return Array.from(new Set(parsed.filter((id) => typeof id === 'string' && id.trim().length > 0)));
       }
     }
   } catch (_) {}
   return [];
 }
 
+function writeDeletedIds(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const unique = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0))).slice(-500);
+    localStorage.setItem(PROJECTS_DELETED_IDS_KEY, JSON.stringify(unique));
+  } catch (_) {}
+}
+
 /**
- * Cleans project object for Firestore storage (prevents undefined values or oversized base64)
+ * Normalizes a project so a video/embed project NEVER carries a stale imageUrl
+ * and an image project stays clean.
+ */
+function normalizeSingleMedia(proj: Project): Project {
+  const hasVideo = Boolean(proj.videoUrl && proj.videoUrl.trim().length > 0);
+  const hasImage = Boolean(proj.imageUrl && proj.imageUrl.trim().length > 0);
+
+  if (hasVideo) {
+    return {
+      ...proj,
+      videoUrl: proj.videoUrl!.trim(),
+      imageUrl: undefined,
+      mediaType: 'video'
+    };
+  }
+  if (hasImage) {
+    return {
+      ...proj,
+      imageUrl: proj.imageUrl!.trim(),
+      videoUrl: undefined,
+      mediaType: 'image'
+    };
+  }
+  return {
+    ...proj,
+    imageUrl: undefined,
+    videoUrl: undefined
+  };
+}
+
+function sortProjectsList(list: Project[]): Project[] {
+  return [...list].sort((a, b) => {
+    if (typeof a.sortOrder === 'number' && typeof b.sortOrder === 'number') {
+      return b.sortOrder - a.sortOrder;
+    }
+    return new Date(b.createdAt || b.updatedAt || b.year || 0).getTime() -
+      new Date(a.createdAt || a.updatedAt || a.year || 0).getTime();
+  });
+}
+
+function filterOutDeleted(list: Project[], deletedIds: string[]): Project[] {
+  const deletedSet = new Set(deletedIds);
+  return list.filter((p) => p && p.id && !deletedSet.has(p.id));
+}
+
+function readLocalEnvelope(): ProjectsEnvelope | null {
+  if (typeof window === 'undefined') return null;
+  const localDeleted = readDeletedIds();
+
+  try {
+    const rawEnv = localStorage.getItem(PROJECTS_ENV_KEY);
+    if (rawEnv) {
+      const parsed = JSON.parse(rawEnv);
+      if (parsed && typeof parsed.rev === 'number' && Array.isArray(parsed.projects)) {
+        const deletedIds = Array.from(new Set([
+          ...localDeleted,
+          ...(Array.isArray(parsed.deletedIds) ? parsed.deletedIds.filter((id: any) => typeof id === 'string') : [])
+        ]));
+        return {
+          v: 2,
+          rev: parsed.rev,
+          projects: filterOutDeleted(parsed.projects, deletedIds).map(normalizeSingleMedia),
+          deletedIds,
+          explicitlyCleared: Boolean(parsed.explicitlyCleared),
+          updatedAt: parsed.updatedAt
+        };
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const explicitlyCleared = localStorage.getItem('tba_projects_explicitly_cleared') === 'true';
+        return {
+          v: 2,
+          rev: explicitlyCleared ? 1 : 0,
+          projects: filterOutDeleted(parsed, localDeleted).map(normalizeSingleMedia),
+          deletedIds: localDeleted,
+          explicitlyCleared
+        };
+      }
+    }
+  } catch (_) {}
+
+  return null;
+}
+
+function writeLocalEnvelope(env: ProjectsEnvelope): void {
+  if (typeof window === 'undefined') return;
+  try {
+    writeDeletedIds(env.deletedIds);
+    localStorage.setItem(PROJECTS_ENV_KEY, JSON.stringify(env));
+    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(env.projects));
+    localStorage.setItem(PROJECTS_INITIALIZED_KEY, 'true');
+    if (env.explicitlyCleared || env.projects.length === 0) {
+      if (env.explicitlyCleared) {
+        localStorage.setItem('tba_projects_explicitly_cleared', 'true');
+      }
+    } else {
+      localStorage.removeItem('tba_projects_explicitly_cleared');
+    }
+  } catch (_) {}
+}
+
+/**
+ * Loads saved projects from localStorage if available, or returns empty list.
+ * Permanently prevents auto-restoring sample or deleted projects.
+ */
+export function loadSavedProjects(): Project[] {
+  const env = readLocalEnvelope();
+  if (!env) return [];
+  return filterOutDeleted(env.projects, env.deletedIds).map(normalizeSingleMedia);
+}
+
+/**
+ * Cleans project object for Firestore storage (prevents undefined values or oversized base64).
+ * Explicitly sets imageUrl/videoUrl to '' when absent so old media is cleanly wiped out.
  */
 export function sanitizeProjectForFirestore(proj: Project): Record<string, any> {
+  const normalized = normalizeSingleMedia(proj);
   const clean: Record<string, any> = {
-    id: proj.id,
-    title: proj.title || 'Untitled Project',
-    subtitle: proj.subtitle || '',
-    category: proj.category || 'Full-Stack SaaS',
-    description: proj.description || '',
-    fullOverview: proj.fullOverview || proj.description || '',
-    architectureHighlights: Array.isArray(proj.architectureHighlights) ? proj.architectureHighlights : [],
-    techStack: Array.isArray(proj.techStack) ? proj.techStack : [],
-    metrics: Array.isArray(proj.metrics) ? proj.metrics : [],
-    featured: Boolean(proj.featured),
-    year: proj.year || new Date().getFullYear().toString(),
-    status: proj.status || 'Production',
-    mediaType: proj.mediaType || 'image',
-    mediaSource: proj.mediaSource || (proj.videoUrl ? 'external_video' : 'uploaded_photo'),
-    updatedAt: proj.updatedAt || new Date().toISOString()
+    id: normalized.id,
+    title: normalized.title || 'Untitled Project',
+    subtitle: normalized.subtitle || '',
+    category: normalized.category || 'Full-Stack SaaS',
+    description: normalized.description || '',
+    fullOverview: normalized.fullOverview || normalized.description || '',
+    architectureHighlights: Array.isArray(normalized.architectureHighlights) ? normalized.architectureHighlights : [],
+    techStack: Array.isArray(normalized.techStack) ? normalized.techStack : [],
+    metrics: Array.isArray(normalized.metrics) ? normalized.metrics : [],
+    featured: Boolean(normalized.featured),
+    year: normalized.year || new Date().getFullYear().toString(),
+    status: normalized.status || 'Production',
+    mediaType: normalized.videoUrl ? 'video' : 'image',
+    mediaSource: normalized.mediaSource || (normalized.videoUrl ? 'external_video' : 'uploaded_photo'),
+    updatedAt: normalized.updatedAt || new Date().toISOString(),
+    demoUrl: normalized.demoUrl || '',
+    githubUrl: normalized.githubUrl || '',
+    storagePath: normalized.storagePath || '',
+    mimeType: normalized.mimeType || '',
+    fileName: normalized.fileName || '',
+    imageUrl: '',
+    videoUrl: ''
   };
 
-  if (proj.demoUrl) clean.demoUrl = proj.demoUrl;
-  if (proj.githubUrl) clean.githubUrl = proj.githubUrl;
-  if (proj.storagePath) clean.storagePath = proj.storagePath;
-  if (proj.mimeType) clean.mimeType = proj.mimeType;
-  if (proj.fileSizeBytes) clean.fileSizeBytes = proj.fileSizeBytes;
-  if (proj.fileName) clean.fileName = proj.fileName;
-  if (proj.createdAt) clean.createdAt = proj.createdAt;
-  if (typeof proj.sortOrder === 'number') clean.sortOrder = proj.sortOrder;
+  if (normalized.fileSizeBytes) clean.fileSizeBytes = normalized.fileSizeBytes;
+  if (normalized.createdAt) clean.createdAt = normalized.createdAt;
+  if (typeof normalized.sortOrder === 'number') clean.sortOrder = normalized.sortOrder;
 
-  // Never store gigantic base64 strings directly in Firestore document
-  if (proj.imageUrl && !proj.imageUrl.startsWith('data:image/')) {
-    clean.imageUrl = proj.imageUrl;
-  } else if (proj.imageUrl && proj.imageUrl.startsWith('data:image/') && proj.imageUrl.length < 250000) {
-    clean.imageUrl = proj.imageUrl;
-  }
-
-  if (proj.videoUrl && !proj.videoUrl.startsWith('data:video/')) {
-    clean.videoUrl = proj.videoUrl;
+  if (normalized.videoUrl && !normalized.videoUrl.startsWith('data:video/') && !normalized.videoUrl.startsWith('blob:')) {
+    clean.videoUrl = normalized.videoUrl;
+  } else if (normalized.imageUrl && !normalized.imageUrl.startsWith('blob:')) {
+    if (!normalized.imageUrl.startsWith('data:image/') || normalized.imageUrl.length < 250000) {
+      clean.imageUrl = normalized.imageUrl;
+    }
   }
 
   return clean;
 }
 
+function parseRemoteEnvelope(data: any): ProjectsEnvelope | null {
+  if (!data || typeof data !== 'object') return null;
+  let projects: Project[] = [];
+  if (Array.isArray(data.projects)) {
+    projects = data.projects;
+  } else if (typeof data.json === 'string') {
+    try {
+      const parsed = JSON.parse(data.json);
+      if (Array.isArray(parsed)) projects = parsed;
+    } catch (_) {}
+  } else {
+    return null;
+  }
+
+  const deletedIds: string[] = Array.isArray(data.deletedIds)
+    ? Array.from(new Set(data.deletedIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)))
+    : [];
+
+  const rev = typeof data.rev === 'number' ? data.rev : 0;
+  return {
+    v: 2,
+    rev,
+    projects: sortProjectsList(filterOutDeleted(projects, deletedIds).map(normalizeSingleMedia)),
+    deletedIds,
+    explicitlyCleared: Boolean(data.explicitlyCleared),
+    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined
+  };
+}
+
 export const SUPABASE_PROJECTS_URL = 'https://httjpsskqtgjtmjgrjgs.supabase.co/storage/v1/object/public/Tech%20Base%20Axis%20Storege/projects/projects.json';
 
 /**
- * Fetches public projects with Supabase Cloud CDN and server as authoritative sources of truth.
- * Ensures all visitors in Incognito mode, separate phones, laptops, and custom domains
- * view the identical published projects without requiring admin authentication.
+ * Fetches public projects using Cloud Firestore revision envelope as the authoritative source of truth.
+ * Older Supabase CDN copies are ONLY used as an initial read-only fallback when no revision envelope exists yet,
+ * and are ALWAYS filtered against deletedIds so deleted projects can NEVER reappear.
  */
 export async function fetchPublicProjects(): Promise<Project[]> {
-  // 1. Fetch directly from global Supabase Cloud CDN (public, global, 100% available without auth)
+  const localEnv = readLocalEnvelope();
+
+  // 1. PRIMARY: Authoritative revision envelope in Cloud Firestore (synced across all devices & Vercel)
+  try {
+    const snap = await getDoc(doc(db, FIRESTORE_STATE_COLLECTION, FIRESTORE_STATE_DOC));
+    if (snap.exists()) {
+      const remote = parseRemoteEnvelope(snap.data());
+      if (remote) {
+        if (!localEnv || remote.rev >= localEnv.rev) {
+          const mergedDeleted = Array.from(new Set([...(localEnv?.deletedIds || []), ...remote.deletedIds]));
+          const cleaned = sortProjectsList(filterOutDeleted(remote.projects, mergedDeleted).map(normalizeSingleMedia));
+          const finalEnv: ProjectsEnvelope = {
+            ...remote,
+            projects: cleaned,
+            deletedIds: mergedDeleted
+          };
+          writeLocalEnvelope(finalEnv);
+          return cleaned.filter((p) => p.status !== 'Draft');
+        }
+        return filterOutDeleted(localEnv.projects, localEnv.deletedIds)
+          .map(normalizeSingleMedia)
+          .filter((p) => p.status !== 'Draft');
+      }
+    }
+  } catch (_) {}
+
+  // If local already has a confirmed authoritative revision (rev > 0), never let a stale legacy CDN overwrite it
+  if (localEnv && localEnv.rev > 0) {
+    return filterOutDeleted(localEnv.projects, localEnv.deletedIds)
+      .map(normalizeSingleMedia)
+      .filter((p) => p.status !== 'Draft');
+  }
+
+  const deletedIds = localEnv?.deletedIds || readDeletedIds();
+
+  // 2. Read-only fallback to Supabase Cloud CDN (before first Firestore envelope write)
   try {
     const supaRes = await fetch(`${SUPABASE_PROJECTS_URL}?t=${Date.now()}`, { cache: 'no-cache' });
     if (supaRes.ok) {
       const supaProjects = await supaRes.json();
-      if (Array.isArray(supaProjects) && supaProjects.length > 0) {
-        const published = supaProjects.filter((p: Project) => p.status !== 'Draft');
-        try {
-          localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(published));
-          localStorage.removeItem('tba_projects_explicitly_cleared');
-        } catch (_) {}
+      if (Array.isArray(supaProjects)) {
+        const cleaned = sortProjectsList(filterOutDeleted(supaProjects, deletedIds).map(normalizeSingleMedia));
+        const published = cleaned.filter((p: Project) => p.status !== 'Draft');
+        writeLocalEnvelope({ v: 2, rev: 0, projects: cleaned, deletedIds });
         return published;
       }
     }
   } catch (_) {}
 
-  // 2. Fetch from /api/projects server backend
+  // 3. Read-only fallback to /api/projects server backend
   try {
-    const res = await fetch('/api/projects');
+    const res = await fetch('/api/projects', { cache: 'no-store' });
     if (res.ok) {
       const serverProjects = await res.json();
-      if (Array.isArray(serverProjects) && serverProjects.length > 0) {
-        const published = serverProjects.filter((p: Project) => p.status !== 'Draft');
-        try {
-          localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(published));
-          localStorage.removeItem('tba_projects_explicitly_cleared');
-        } catch (_) {}
+      if (Array.isArray(serverProjects)) {
+        const cleaned = sortProjectsList(filterOutDeleted(serverProjects, deletedIds).map(normalizeSingleMedia));
+        const published = cleaned.filter((p: Project) => p.status !== 'Draft');
+        writeLocalEnvelope({ v: 2, rev: 0, projects: cleaned, deletedIds });
         return published;
       }
     }
   } catch (_) {}
 
-  // 3. Fallback to local persistent storage
-  const local = loadSavedProjects();
-  if (local.length > 0) {
-    return local;
-  }
-
-  // 4. Fallback to Cloud Firestore 'projects' collection
+  // 4. Read-only fallback to legacy Cloud Firestore 'projects' collection
   try {
     const querySnapshot = await getDocs(collection(db, 'projects'));
     if (!querySnapshot.empty) {
       const firestoreProjects: Project[] = [];
       querySnapshot.forEach((d) => {
         const item = d.data() as Project;
-        if (item.status !== 'Draft') {
-          firestoreProjects.push({ ...item, id: d.id });
-        }
+        firestoreProjects.push({ ...item, id: d.id });
       });
-
-      if (firestoreProjects.length > 0) {
-        firestoreProjects.sort((a, b) => {
-          if (typeof a.sortOrder === 'number' && typeof b.sortOrder === 'number') {
-            return b.sortOrder - a.sortOrder;
-          }
-          return new Date(b.createdAt || b.year || 0).getTime() - new Date(a.createdAt || a.year || 0).getTime();
-        });
-
-        try {
-          localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(firestoreProjects));
-          localStorage.removeItem('tba_projects_explicitly_cleared');
-        } catch (_) {}
-
-        return firestoreProjects;
-      }
+      const cleaned = sortProjectsList(filterOutDeleted(firestoreProjects, deletedIds).map(normalizeSingleMedia));
+      const published = cleaned.filter((p) => p.status !== 'Draft');
+      writeLocalEnvelope({ v: 2, rev: 0, projects: cleaned, deletedIds });
+      return published;
     }
   } catch (firestoreErr) {
     console.warn('[Cloud Firestore Sync] Firestore read notice:', firestoreErr);
   }
 
-  return [];
+  return loadSavedProjects().filter((p) => p.status !== 'Draft');
 }
 
 /**
  * Real-time subscription to public projects across all devices.
- * Uses a safe callback that NEVER erases existing published projects with an empty snapshot
- * unless the administrator explicitly cleared all projects.
+ * Strictly honors revision numbers and deletedIds tombstones:
+ * - Deleted projects NEVER bounce back.
+ * - Cleared imageUrl/videoUrl NEVER bounce back.
+ * - Older server/CDN snapshots NEVER overwrite newer edits.
  */
 export function subscribeToPublicProjects(callback: (projects: Project[]) => void): () => void {
   let isMounted = true;
 
-  // Safe handler to ensure newly published projects and uploaded videos are NEVER wiped out
-  const safeCallback = (incoming: Project[]) => {
+  const applyEnvelope = (incomingEnv: ProjectsEnvelope, persistLocal = true) => {
     if (!isMounted) return;
-    if (!Array.isArray(incoming)) return;
+    const localEnv = readLocalEnvelope();
 
-    if (incoming.length > 0) {
-      try {
-        localStorage.removeItem('tba_projects_explicitly_cleared');
-      } catch (_) {}
-    }
-
-    const currentSaved = loadSavedProjects();
-
-    if (incoming.length === 0) {
-      if (currentSaved.length > 0) {
-        callback(currentSaved);
-        fetch('/api/projects', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(currentSaved)
-        }).catch(() => {});
-      } else {
-        callback([]);
-      }
+    // Never allow an older revision to overwrite a newer local revision
+    if (localEnv && incomingEnv.rev < localEnv.rev) {
       return;
     }
 
-    // Smart merge: Fresh incoming projects take priority, preserving local optimistic media URLs
-    const savedMap = new Map<string, Project>();
-    for (const p of currentSaved) {
-      savedMap.set(p.id, p);
+    const mergedDeleted = Array.from(new Set([...(localEnv?.deletedIds || []), ...incomingEnv.deletedIds]));
+    const cleanedAll = sortProjectsList(filterOutDeleted(incomingEnv.projects, mergedDeleted).map(normalizeSingleMedia));
+    const published = cleanedAll.filter((p) => p.status !== 'Draft');
+
+    if (persistLocal) {
+      writeLocalEnvelope({
+        v: 2,
+        rev: incomingEnv.rev,
+        projects: cleanedAll,
+        deletedIds: mergedDeleted,
+        explicitlyCleared: Boolean(incomingEnv.explicitlyCleared),
+        updatedAt: incomingEnv.updatedAt
+      });
     }
 
-    const mergedList: Project[] = incoming.map((incProj) => {
-      const savedProj = savedMap.get(incProj.id);
-      if (!savedProj) return incProj;
-
-      // Preserve media URLs if incoming is missing them or vice versa
-      const preservedVideo = incProj.videoUrl || savedProj.videoUrl;
-      const preservedImage = incProj.imageUrl || savedProj.imageUrl;
-
-      return {
-        ...savedProj,
-        ...incProj,
-        videoUrl: preservedVideo,
-        imageUrl: preservedImage
-      };
-    });
-
-    // Also include any locally saved projects not yet present in the incoming sync
-    for (const savedProj of currentSaved) {
-      if (!mergedList.some((p) => p.id === savedProj.id)) {
-        mergedList.push(savedProj);
-      }
-    }
-
-    mergedList.sort((a, b) => {
-      if (typeof a.sortOrder === 'number' && typeof b.sortOrder === 'number') {
-        return b.sortOrder - a.sortOrder;
-      }
-      return new Date(b.createdAt || b.year || 0).getTime() - new Date(a.createdAt || a.year || 0).getTime();
-    });
-
-    callback(mergedList);
-    try {
-      localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(mergedList));
-    } catch (_) {}
+    callback(published);
   };
 
   // 1. Initial load
-  fetchPublicProjects().then((projs) => {
-    if (isMounted && Array.isArray(projs)) {
-      safeCallback(projs);
-    }
-  }).catch(() => {});
-
-  // 2. PRIMARY: Real-time Cloud Firestore listener
-  let unsubscribeFirestore: (() => void) | null = null;
-  try {
-    unsubscribeFirestore = onSnapshot(collection(db, 'projects'), (snapshot) => {
+  fetchPublicProjects()
+    .then((projs) => {
       if (!isMounted) return;
-      if (!snapshot.empty) {
-        const liveProjects: Project[] = [];
-        snapshot.forEach((d) => {
-          const item = d.data() as Project;
-          if (item.status !== 'Draft') {
-            liveProjects.push({ ...item, id: d.id });
-          }
-        });
+      callback(projs);
+    })
+    .catch(() => {});
 
-        if (liveProjects.length > 0) {
-          liveProjects.sort((a, b) => {
-            if (typeof a.sortOrder === 'number' && typeof b.sortOrder === 'number') {
-              return b.sortOrder - a.sortOrder;
-            }
-            return new Date(b.createdAt || b.year || 0).getTime() - new Date(a.createdAt || a.year || 0).getTime();
-          });
-          safeCallback(liveProjects);
+  // 2. PRIMARY: Real-time Cloud Firestore listener on authoritative revision envelope
+  let unsubscribeState: (() => void) | null = null;
+  try {
+    unsubscribeState = onSnapshot(
+      doc(db, FIRESTORE_STATE_COLLECTION, FIRESTORE_STATE_DOC),
+      (snap) => {
+        if (!isMounted || !snap.exists()) return;
+        const remote = parseRemoteEnvelope(snap.data());
+        if (remote) {
+          applyEnvelope(remote, true);
+        }
+      },
+      (err) => {
+        if (err?.code !== 'unavailable' && err?.code !== 'permission-denied') {
+          console.warn('[Cloud Firestore Sync] Live projects state listener notice:', err?.message || err);
         }
       }
-    }, (err) => {
-      // Graceful offline fallback: when backend is unavailable or offline, Supabase CDN + Server handle state smoothly
-      if (err?.code !== 'unavailable' && err?.code !== 'permission-denied') {
-        console.warn('[Cloud Firestore Sync] Live snapshot listener notice:', err?.message || err);
-      }
-    });
-  } catch (err: any) {
-    if (err?.code !== 'unavailable' && err?.code !== 'permission-denied') {
-      console.warn('[Cloud Firestore Sync] onSnapshot setup notice:', err?.message || err);
-    }
-  }
+    );
+  } catch (_) {}
 
-  // 3. Local reactive event listener for instant 0ms single-tab updates
-  const handleLocalUpdate = (e: any) => {
+  // 3. Same-tab instant reactive update
+  const handleLocalUpdate = (e: Event) => {
     if (!isMounted) return;
-    if (e.detail && Array.isArray(e.detail)) {
-      safeCallback(e.detail.filter((p: Project) => p.status !== 'Draft'));
+    const detail = (e as CustomEvent<ProjectsEnvelope | Project[]>).detail;
+    if (detail && !Array.isArray(detail) && typeof (detail as ProjectsEnvelope).rev === 'number') {
+      applyEnvelope(detail as ProjectsEnvelope, false);
+    } else if (Array.isArray(detail)) {
+      const localEnv = readLocalEnvelope();
+      const deletedIds = localEnv?.deletedIds || readDeletedIds();
+      callback(sortProjectsList(filterOutDeleted(detail, deletedIds).map(normalizeSingleMedia)).filter((p) => p.status !== 'Draft'));
     }
   };
   window.addEventListener('tba_projects_updated', handleLocalUpdate);
 
-  // 4. BroadcastChannel for instant cross-tab reactivity
+  // 4. Cross-tab instant reactivity via BroadcastChannel
   let channel: BroadcastChannel | null = null;
   try {
     if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel('tba_projects_channel');
       channel.onmessage = (event) => {
         if (!isMounted) return;
-        if (event.data && Array.isArray(event.data)) {
-          safeCallback(event.data.filter((p: Project) => p.status !== 'Draft'));
+        const data = event.data;
+        if (data && !Array.isArray(data) && typeof data.rev === 'number') {
+          applyEnvelope(data as ProjectsEnvelope, true);
+        } else if (Array.isArray(data)) {
+          const localEnv = readLocalEnvelope();
+          const deletedIds = localEnv?.deletedIds || readDeletedIds();
+          callback(sortProjectsList(filterOutDeleted(data, deletedIds).map(normalizeSingleMedia)).filter((p) => p.status !== 'Draft'));
         }
       };
     }
   } catch (_) {}
 
-  // 5. Polling Supabase CDN & server every 3 seconds for instant multi-device live sync
-  const intervalId = setInterval(() => {
-    if (!isMounted) return;
-    fetch(`${SUPABASE_PROJECTS_URL}?t=${Date.now()}`, { cache: 'no-cache' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((supaData) => {
-        if (isMounted && Array.isArray(supaData) && supaData.length > 0) {
-          const published = supaData.filter((p: Project) => p.status !== 'Draft');
-          safeCallback(published);
-        } else if (isMounted) {
-          fetch('/api/projects')
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data) => {
-              if (isMounted && Array.isArray(data) && data.length > 0) {
-                const published = data.filter((p) => p.status !== 'Draft');
-                safeCallback(published);
-              }
-            })
-            .catch(() => {});
-        }
-      })
-      .catch(() => {
-        if (isMounted) {
-          fetch('/api/projects')
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data) => {
-              if (isMounted && Array.isArray(data) && data.length > 0) {
-                const published = data.filter((p) => p.status !== 'Draft');
-                safeCallback(published);
-              }
-            })
-            .catch(() => {});
-        }
-      });
-  }, 3000);
-
   return () => {
     isMounted = false;
-    if (unsubscribeFirestore) unsubscribeFirestore();
+    if (unsubscribeState) unsubscribeState();
     window.removeEventListener('tba_projects_updated', handleLocalUpdate);
     if (channel) channel.close();
-    clearInterval(intervalId);
   };
 }
 
 /**
- * Saves projects permanently to localStorage, Server Cloud API, and Cloud Firestore.
- * Ensures the single source of truth is updated everywhere immediately without getting overwritten.
+ * Saves projects permanently to localStorage, Cloud Firestore revision envelope,
+ * individual Firestore project docs (non-merging), and server API.
  */
-export async function saveProjects(projects: Project[], deletedId?: string): Promise<void> {
+export async function saveProjects(
+  projects: Project[],
+  deletedId?: string,
+  explicitlyCleared = false
+): Promise<void> {
   if (!Array.isArray(projects)) return;
 
-  // 0. IMMEDIATE LOCAL PERSISTENCE (Synchronous, guaranteed 0ms)
+  const prevEnv = readLocalEnvelope();
+  const prevProjects = prevEnv?.projects || [];
+  const nextIds = new Set(projects.map((p) => p.id));
+
+  // Track explicitly deleted IDs AND any IDs removed relative to the previous snapshot
+  const deletedSet = new Set<string>(prevEnv?.deletedIds || readDeletedIds());
+  // If an ID is actively present in the new save list (e.g. re-created), un-delete it
+  for (const id of nextIds) {
+    deletedSet.delete(id);
+  }
+  if (deletedId) {
+    deletedSet.add(deletedId);
+  }
+  for (const prevProj of prevProjects) {
+    if (prevProj.id && !nextIds.has(prevProj.id)) {
+      deletedSet.add(prevProj.id);
+    }
+  }
+
+  const normalizedProjects = sortProjectsList(projects.map(normalizeSingleMedia));
+  const rev = Math.max(Date.now(), (prevEnv?.rev ?? 0) + 1);
+  const env: ProjectsEnvelope = {
+    v: 2,
+    rev,
+    projects: normalizedProjects,
+    deletedIds: Array.from(deletedSet).slice(-500),
+    explicitlyCleared: explicitlyCleared || normalizedProjects.length === 0,
+    updatedAt: new Date(rev).toISOString()
+  };
+
+  // 0. IMMEDIATE LOCAL PERSISTENCE (0ms)
+  writeLocalEnvelope(env);
+
+  // 1. INSTANT SAME-TAB & CROSS-TAB BROADCAST
   try {
-    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
-    localStorage.setItem(PROJECTS_INITIALIZED_KEY, 'true');
-    if (projects.length === 0) {
-      localStorage.setItem('tba_projects_explicitly_cleared', 'true');
-    } else {
-      localStorage.removeItem('tba_projects_explicitly_cleared');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tba_projects_updated', { detail: env }));
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel('tba_projects_channel');
+      channel.postMessage(env);
+      setTimeout(() => channel.close(), 100);
     }
   } catch (_) {}
 
-  // 1. DIRECT SUPABASE CLOUD SYNC (Only when configured in client env; otherwise handled by /api/projects)
+  // 2. PRIMARY CLOUD SYNC: Authoritative Firestore revision envelope (strict, atomic list + tombstones)
+  try {
+    const sanitizedForState = normalizedProjects.map((proj) => sanitizeProjectForFirestore(proj));
+    await setDoc(doc(db, FIRESTORE_STATE_COLLECTION, FIRESTORE_STATE_DOC), {
+      v: 2,
+      rev: env.rev,
+      projects: sanitizedForState,
+      deletedIds: env.deletedIds,
+      explicitlyCleared: Boolean(env.explicitlyCleared),
+      updatedAt: env.updatedAt
+    });
+  } catch (stateErr) {
+    console.warn('[Cloud Firestore Sync] State envelope sync notice:', stateErr);
+  }
+
+  // 3. OPTIONAL DIRECT SUPABASE CLOUD SYNC (only when admin key is explicitly configured in client env)
   if (HAS_SUPABASE_ADMIN_KEY) {
     try {
-      const jsonBlob = new Blob([JSON.stringify(projects, null, 2)], { type: 'application/json' });
+      const jsonBlob = new Blob([JSON.stringify(normalizedProjects, null, 2)], { type: 'application/json' });
       supabaseAdmin.storage
         .from(SUPABASE_STORAGE_BUCKET)
         .upload('projects/projects.json', jsonBlob, {
           contentType: 'application/json',
+          cacheControl: '0',
           upsert: true
         })
         .catch((supaErr) => {
@@ -557,45 +708,33 @@ export async function saveProjects(projects: Project[], deletedId?: string): Pro
     }
   }
 
-  // 2. SERVER SYNC (If backend proxy is running)
+  // 4. SERVER API SYNC (updates local server projects.json + Supabase if server has service key)
   try {
     await fetch('/api/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(projects)
+      body: JSON.stringify(normalizedProjects)
     }).catch(() => {});
   } catch (_) {}
 
-  // 2. Dispatch instant reactive events across tabs & components
-  try {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('tba_projects_updated', { detail: projects }));
-    }
-    if (typeof BroadcastChannel !== 'undefined') {
-      const channel = new BroadcastChannel('tba_projects_channel');
-      channel.postMessage(projects);
-      setTimeout(() => channel.close(), 100);
-    }
-  } catch (_) {}
-
-  // 3. BACKGROUND FIRESTORE SYNC (Non-blocking, runs in background)
+  // 5. BACKGROUND SYNC for legacy Firestore 'projects' collection (no merge: true so cleared fields actually clear!)
   (async () => {
     try {
-      if (deletedId) {
-        await deleteDoc(doc(db, 'projects', deletedId)).catch(() => {});
+      for (const delId of env.deletedIds) {
+        await deleteDoc(doc(db, 'projects', delId)).catch(() => {});
       }
 
-      if (projects.length === 0) {
+      if (normalizedProjects.length === 0) {
         const snap = await getDocs(collection(db, 'projects')).catch(() => null);
         if (snap) {
-          snap.forEach(async (d) => {
+          for (const d of snap.docs) {
             await deleteDoc(doc(db, 'projects', d.id)).catch(() => {});
-          });
+          }
         }
       } else {
-        for (const proj of projects) {
+        for (const proj of normalizedProjects) {
           const sanitized = sanitizeProjectForFirestore(proj);
-          await setDoc(doc(db, 'projects', proj.id), sanitized, { merge: true }).catch(() => {});
+          await setDoc(doc(db, 'projects', proj.id), sanitized).catch(() => {});
         }
       }
     } catch (firestoreErr) {
@@ -605,11 +744,11 @@ export async function saveProjects(projects: Project[], deletedId?: string): Pro
 }
 
 /**
- * Saves a single project directly to Cloud Firestore and syncs state.
+ * Saves a single project directly to Cloud Firestore (full overwrite so removed media clears cleanly).
  */
 export async function saveSingleProjectToFirestore(project: Project): Promise<void> {
   const sanitized = sanitizeProjectForFirestore(project);
-  await setDoc(doc(db, 'projects', project.id), sanitized, { merge: true });
+  await setDoc(doc(db, 'projects', project.id), sanitized);
 }
 
 /**
@@ -618,3 +757,4 @@ export async function saveSingleProjectToFirestore(project: Project): Promise<vo
 export async function deleteSingleProjectFromFirestore(projectId: string): Promise<void> {
   await deleteDoc(doc(db, 'projects', projectId));
 }
+

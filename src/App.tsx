@@ -110,11 +110,16 @@ function AppShell() {
   const [projects, setProjects] = useState<Project[]>(() => {
     return loadSavedProjects();
   });
+  const projectsRef = useRef<Project[]>(projects);
+  useEffect(() => {
+    projectsRef.current = projects;
+  }, [projects]);
 
   // Real-time synchronization of public projects from Cloud/Server for all live visitors
   useEffect(() => {
     const unsubscribe = subscribeToPublicProjects((liveProjects) => {
       if (Array.isArray(liveProjects)) {
+        projectsRef.current = liveProjects;
         setProjects(liveProjects);
       }
     });
@@ -315,34 +320,34 @@ function AppShell() {
     applyPackageChange((list) => list.filter((p) => p.id !== id), id);
   };
 
-  // Projects CRUD operations
+  // Projects CRUD operations (avoid calling saveProjects inside setState updaters and avoid stale closures)
   const handleUpdateProject = (updatedProj: Project) => {
-    setProjects((prev) => {
-      const next = prev.map((proj) => (proj.id === updatedProj.id ? updatedProj : proj));
-      saveProjects(next);
-      return next;
-    });
+    const current = projectsRef.current;
+    if (!current.some((proj) => proj.id === updatedProj.id)) return;
+    const next = current.map((proj) => (proj.id === updatedProj.id ? updatedProj : proj));
+    projectsRef.current = next;
+    setProjects(next);
+    saveProjects(next);
   };
 
   const handleCreateProject = (newProj: Project) => {
-    setProjects((prev) => {
-      const next = [newProj, ...prev];
-      saveProjects(next);
-      return next;
-    });
+    const next = [newProj, ...projectsRef.current.filter((p) => p.id !== newProj.id)];
+    projectsRef.current = next;
+    setProjects(next);
+    saveProjects(next);
   };
 
   const handleDeleteProject = (id: string) => {
-    setProjects((prev) => {
-      const next = prev.filter((proj) => proj.id !== id);
-      saveProjects(next, id);
-      return next;
-    });
+    const next = projectsRef.current.filter((proj) => proj.id !== id);
+    projectsRef.current = next;
+    setProjects(next);
+    saveProjects(next, id);
   };
 
   const handleClearAllProjects = () => {
+    projectsRef.current = [];
     setProjects([]);
-    saveProjects([]);
+    saveProjects([], undefined, true);
   };
 
   return (

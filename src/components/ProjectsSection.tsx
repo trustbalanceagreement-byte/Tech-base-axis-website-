@@ -54,10 +54,18 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
     });
   }, []);
 
+  const REMOVED_DEFAULT_CATEGORIES = React.useMemo(
+    () => new Set(['full-stack saas', 'ai & intelligence', 'cloud & infra', 'fintech & web3']),
+    []
+  );
+
   const sourceProjects = projects || [];
   const mergedProjectCategories = React.useMemo(
-    () => mergeCategoriesWithProjects(projectCategories, sourceProjects),
-    [projectCategories, sourceProjects]
+    () =>
+      mergeCategoriesWithProjects(projectCategories, sourceProjects).filter(
+        (cat) => !REMOVED_DEFAULT_CATEGORIES.has(cat.toLowerCase())
+      ),
+    [projectCategories, sourceProjects, REMOVED_DEFAULT_CATEGORIES]
   );
 
   useEffect(() => {
@@ -176,10 +184,6 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
 
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-mono text-neutral-500">{project.year}</span>
-                      <span className="text-[10px] sm:text-[11px] font-mono px-2 py-0.5 rounded-full bg-neutral-900 text-[#e61e2b] border border-red-600/30 flex items-center gap-1.5">
-                        <span aria-hidden="true" className="text-[#e61e2b] font-mono font-black leading-none tracking-tighter animate-pulse shrink-0">//</span>
-                        {project.status}
-                      </span>
                     </div>
                   </div>
 

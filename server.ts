@@ -329,17 +329,19 @@ app.get("/api/projects", async (_req, res) => {
     if (fs.existsSync(projectsFilePath)) {
       const raw = fs.readFileSync(projectsFilePath, "utf8");
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
+        res.setHeader("Cache-Control", "no-store");
         return res.status(200).json(parsed);
       }
     }
 
-    // If local file is empty or missing, fetch from Supabase cloud storage bucket
+    // Only fall back to Supabase if local file does not exist yet
     const supaProjects = await getProjectsFromSupabase();
-    if (Array.isArray(supaProjects) && supaProjects.length > 0) {
+    if (Array.isArray(supaProjects)) {
       try {
         fs.writeFileSync(projectsFilePath, JSON.stringify(supaProjects, null, 2), "utf8");
       } catch (_) {}
+      res.setHeader("Cache-Control", "no-store");
       return res.status(200).json(supaProjects);
     }
 
