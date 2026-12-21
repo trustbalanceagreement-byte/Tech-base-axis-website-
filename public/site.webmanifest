@@ -1,26 +1,28 @@
 {
+  "id": "/?app=tech-base-axis",
   "name": "Tech Base Axis",
   "short_name": "Tech Base Axis",
   "description": "TECH BASE AXIS (TBA) — Custom website development, app development, e-commerce, SEO, and AI automation in West Bengal, India, founded by Bikram Ghosh.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#0a0a0c",
   "theme_color": "#0a0a0c",
   "icons": [
     {
-      "src": "/icon-192.png?v=4",
+      "src": "/icon-192.png?v=5",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-512.png?v=4",
+      "src": "/icon-512.png?v=5",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-512-maskable.png?v=4",
+      "src": "/icon-512-maskable.png?v=5",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

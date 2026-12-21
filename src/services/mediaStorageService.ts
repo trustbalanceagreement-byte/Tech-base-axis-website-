@@ -171,7 +171,79 @@ export async function uploadMediaToCloud(
       };
     }
   } catch (supaErr) {
-    console.warn('[Supabase Storage Upload] Notice, attempting stream fallback:', supaErr);
+    console.warn('[Supabase Storage Upload] Notice, attempting Firebase Storage:', supaErr);
+  }
+
+  // 2. SECONDARY: Direct upload to Firebase Storage (when bucket is provisioned & rules allow)
+  try {
+    const storageRef = ref(storage, storagePath);
+    const fbUrl = await new Promise<string>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try { task.cancel(); } catch (_) {}
+          reject(new Error('Firebase Storage upload timed out'));
+        }
+      }, 15000);
+
+      const task = uploadBytesResumable(storageRef, file, {
+        contentType: file.type || (folder === 'images' ? 'image/jpeg' : 'video/mp4')
+      });
+
+      task.on(
+        'state_changed',
+        (snapshot) => {
+          if (options.onProgress && snapshot.totalBytes > 0) {
+            const pct = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
+            options.onProgress({
+              percent: pct,
+              bytesTransferred: snapshot.bytesTransferred,
+              totalBytes: snapshot.totalBytes,
+              formattedTransferred: formatFileSize(snapshot.bytesTransferred),
+              formattedTotal: formatFileSize(snapshot.totalBytes),
+              state: 'running'
+            });
+          }
+        },
+        (err) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+          }
+        },
+        async () => {
+          try {
+            const downloadUrl = await getDownloadURL(task.snapshot.ref);
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(downloadUrl);
+            }
+          } catch (urlErr) {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              reject(urlErr);
+            }
+          }
+        }
+      );
+    });
+
+    if (fbUrl) {
+      return {
+        url: fbUrl,
+        provider: 'firebase',
+        filename,
+        storagePath,
+        mimeType: file.type || (folder === 'images' ? 'image/jpeg' : 'video/mp4'),
+        fileSizeBytes: file.size
+      };
+    }
+  } catch (fbErr) {
+    console.warn('[Firebase Storage Upload] Notice, attempting stream fallback:', fbErr);
   }
 
   // 2. SECONDARY: Fast stream upload to local/server storage
@@ -318,7 +390,68 @@ export async function uploadMediaToCloud(
     }
 
     throw new Error(
-      `Media upload failed: Firebase Storage bucket is not ready in Firebase console, and server bridge encountered an error. Please verify Firebase Storage bucket is created at https://console.firebase.google.com/project/my-portfolio-website-d9419/storage`
+      `Media upload failed: Cloud storage (Supabase/Firebase) rejected the upload and the server upload endpoint is unavailable.`
     );
+  }
+}
+
+/**
+ * Compresses an image File into a compact JPEG data URL (< maxBytes) so it can be
+ * stored directly inside Cloud Firestore as a reliable fallback when external storage buckets
+ * are not configured.
+ */
+export async function compressImageToDataUrl(file: File, maxBytes = 200_000): Promise<string> {
+  if (typeof window === 'undefined' || !file.type.startsWith('image/')) {
+    throw new Error('Not a valid browser image file');
+  }
+
+  // If the file is already small enough, encode directly without re-compression
+  if (file.size <= Math.floor(maxBytes * 0.7)) {
+    const rawDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read image file'));
+      reader.readAsDataURL(file);
+    });
+    if (rawDataUrl && rawDataUrl.length < 245_000) {
+      return rawDataUrl;
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to decode image for compression'));
+      el.src = objectUrl;
+    });
+
+    const maxWidths = [1280, 960, 720, 560, 420];
+    const qualities = [0.82, 0.72, 0.6, 0.5];
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context unavailable');
+    }
+
+    for (const maxW of maxWidths) {
+      const scale = img.width > maxW ? maxW / img.width : 1;
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      for (const q of qualities) {
+        const dataUrl = canvas.toDataURL('image/jpeg', q);
+        if (dataUrl.length <= 240_000) {
+          return dataUrl;
+        }
+      }
+    }
+
+    throw new Error('Image is still too large after compression');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
   }
 }

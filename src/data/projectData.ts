@@ -258,6 +258,40 @@ function normalizeSingleMedia(proj: Project): Project {
   };
 }
 
+/**
+ * Preserves local in-flight blob:/data: media URLs when the exact same revision
+ * echoes back from Firestore (where blob: and oversized data: URLs are stripped).
+ */
+function preserveLocalPendingMedia(incoming: Project[], localProjects: Project[]): Project[] {
+  if (localProjects.length === 0) return incoming;
+  const localById = new Map(localProjects.map((p) => [p.id, p]));
+  return incoming.map((proj) => {
+    const local = localById.get(proj.id);
+    if (!local) return proj;
+    const incomingHasMedia = Boolean(
+      (proj.videoUrl && proj.videoUrl.trim().length > 0) ||
+      (proj.imageUrl && proj.imageUrl.trim().length > 0)
+    );
+    if (incomingHasMedia) return proj;
+
+    const localHasPendingVideo = Boolean(
+      local.videoUrl && (local.videoUrl.startsWith('blob:') || local.videoUrl.startsWith('data:video/'))
+    );
+    if (localHasPendingVideo) {
+      return { ...proj, videoUrl: local.videoUrl, imageUrl: undefined, mediaType: 'video' };
+    }
+
+    const localHasPendingImage = Boolean(
+      local.imageUrl && (local.imageUrl.startsWith('blob:') || local.imageUrl.startsWith('data:image/'))
+    );
+    if (localHasPendingImage) {
+      return { ...proj, imageUrl: local.imageUrl, videoUrl: undefined, mediaType: 'image' };
+    }
+
+    return proj;
+  });
+}
+
 function sortProjectsList(list: Project[]): Project[] {
   return [...list].sort((a, b) => {
     if (typeof a.sortOrder === 'number' && typeof b.sortOrder === 'number') {
@@ -438,7 +472,11 @@ export async function fetchPublicProjects(): Promise<Project[]> {
       if (remote) {
         if (!localEnv || remote.rev >= localEnv.rev) {
           const mergedDeleted = Array.from(new Set([...(localEnv?.deletedIds || []), ...remote.deletedIds]));
-          const cleaned = sortProjectsList(filterOutDeleted(remote.projects, mergedDeleted).map(normalizeSingleMedia));
+          const baseList =
+            localEnv && remote.rev === localEnv.rev
+              ? preserveLocalPendingMedia(remote.projects, localEnv.projects)
+              : remote.projects;
+          const cleaned = sortProjectsList(filterOutDeleted(baseList, mergedDeleted).map(normalizeSingleMedia));
           const finalEnv: ProjectsEnvelope = {
             ...remote,
             projects: cleaned,
@@ -522,17 +560,23 @@ export async function fetchPublicProjects(): Promise<Project[]> {
 export function subscribeToPublicProjects(callback: (projects: Project[]) => void): () => void {
   let isMounted = true;
 
-  const applyEnvelope = (incomingEnv: ProjectsEnvelope, persistLocal = true) => {
+  const applyEnvelope = (incomingEnv: ProjectsEnvelope, persistLocal = true, ignoreSameRev = false) => {
     if (!isMounted) return;
     const localEnv = readLocalEnvelope();
 
-    // Never allow an older revision to overwrite a newer local revision
-    if (localEnv && incomingEnv.rev < localEnv.rev) {
+    // Never allow an older revision to overwrite a newer local revision.
+    // For remote onSnapshot echoes, also ignore same-revision payloads so stripped blob: URLs
+    // echoed back from our own setDoc NEVER wipe out the local media preview right after Publish.
+    if (localEnv && (ignoreSameRev ? incomingEnv.rev <= localEnv.rev : incomingEnv.rev < localEnv.rev)) {
       return;
     }
 
     const mergedDeleted = Array.from(new Set([...(localEnv?.deletedIds || []), ...incomingEnv.deletedIds]));
-    const cleanedAll = sortProjectsList(filterOutDeleted(incomingEnv.projects, mergedDeleted).map(normalizeSingleMedia));
+    const baseList =
+      localEnv && incomingEnv.rev === localEnv.rev
+        ? preserveLocalPendingMedia(incomingEnv.projects, localEnv.projects)
+        : incomingEnv.projects;
+    const cleanedAll = sortProjectsList(filterOutDeleted(baseList, mergedDeleted).map(normalizeSingleMedia));
     const published = cleanedAll.filter((p) => p.status !== 'Draft');
 
     if (persistLocal) {
@@ -566,7 +610,7 @@ export function subscribeToPublicProjects(callback: (projects: Project[]) => voi
         if (!isMounted || !snap.exists()) return;
         const remote = parseRemoteEnvelope(snap.data());
         if (remote) {
-          applyEnvelope(remote, true);
+          applyEnvelope(remote, true, true);
         }
       },
       (err) => {

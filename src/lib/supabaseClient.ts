@@ -73,36 +73,35 @@ export async function uploadFileToSupabase(
   const filePath = `${folder}/${filename}`;
   const contentType = options.contentType || file.type || (folder === 'videos' ? 'video/mp4' : 'image/jpeg');
 
-  // 1. Direct Client-to-Supabase Storage Upload (only when an admin key is configured in browser env)
-  if (HAS_SUPABASE_ADMIN_KEY) {
-    try {
-      const { data, error } = await supabaseAdmin.storage
+  // 1. Direct Client-to-Supabase Storage Upload (admin client if configured, else public client if bucket policy permits)
+  const clientForUpload = HAS_SUPABASE_ADMIN_KEY ? supabaseAdmin : supabase;
+  try {
+    const { data, error } = await clientForUpload.storage
+      .from(SUPABASE_STORAGE_BUCKET)
+      .upload(filePath, file, {
+        contentType,
+        upsert: true
+      });
+
+    if (!error && data) {
+      const { data: pubData } = supabase.storage
         .from(SUPABASE_STORAGE_BUCKET)
-        .upload(filePath, file, {
-          contentType,
-          upsert: true
-        });
+        .getPublicUrl(filePath);
 
-      if (!error && data) {
-        const { data: pubData } = supabase.storage
-          .from(SUPABASE_STORAGE_BUCKET)
-          .getPublicUrl(filePath);
-
-        if (pubData && pubData.publicUrl) {
-          return {
-            url: pubData.publicUrl,
-            fullPath: data.fullPath || `${SUPABASE_STORAGE_BUCKET}/${filePath}`,
-            filename,
-            bucket: SUPABASE_STORAGE_BUCKET,
-            provider: 'supabase'
-          };
-        }
-      } else if (error) {
-        console.warn('[Direct Supabase Upload] Notice:', error.message);
+      if (pubData && pubData.publicUrl) {
+        return {
+          url: pubData.publicUrl,
+          fullPath: data.fullPath || `${SUPABASE_STORAGE_BUCKET}/${filePath}`,
+          filename,
+          bucket: SUPABASE_STORAGE_BUCKET,
+          provider: 'supabase'
+        };
       }
-    } catch (directErr) {
-      console.warn('[Direct Supabase Upload] Direct attempt notice:', directErr);
+    } else if (error) {
+      console.warn('[Direct Supabase Upload] Notice:', error.message);
     }
+  } catch (directErr) {
+    console.warn('[Direct Supabase Upload] Direct attempt notice:', directErr);
   }
 
   // 2. Server-side high-speed stream upload (if backend proxy is active)

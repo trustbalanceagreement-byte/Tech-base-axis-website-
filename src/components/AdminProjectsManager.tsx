@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Project, NavSection, MediaSourceType } from '../types';
 import { ProjectMediaPlayer, extractInstagramId, extractYouTubeId, extractVimeoId, parseMediaUrl } from './ProjectMediaPlayer';
 import { 
-  uploadMediaToCloud, 
+  uploadMediaToCloud,
+  compressImageToDataUrl,
   validateVideoFile, 
   validatePhotoFile, 
   formatFileSize,
@@ -410,7 +411,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     setFormImageUrl(localPreviewUrl);
     setFormVideoUrl('');
 
-    // Silent background upload - NO progress bar, NO percentage text
+    // Background cloud upload with reliable photo fallback
     const uploadPromise = uploadMediaToCloud(file, {
       folder: 'images',
       projectId: formId || 'proj-media'
@@ -422,10 +423,33 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
         setFormMimeType(result.mimeType);
         setFormFileSizeBytes(result.fileSizeBytes);
         setFormFileName(file.name);
+        setMediaUploadError(null);
       }
       return result;
-    }).catch((err) => {
+    }).catch(async (err) => {
       console.warn('Background image upload note:', err);
+      try {
+        const compactDataUrl = await compressImageToDataUrl(file);
+        if (compactDataUrl) {
+          setFormImageUrl(compactDataUrl);
+          setFormMediaSource('uploaded_photo');
+          setFormMimeType('image/jpeg');
+          setFormFileName(file.name);
+          setMediaUploadError(null);
+          return {
+            url: compactDataUrl,
+            provider: 'firebase' as const,
+            filename: file.name,
+            storagePath: '',
+            mimeType: 'image/jpeg',
+            fileSizeBytes: compactDataUrl.length
+          };
+        }
+      } catch (compressErr) {
+        console.warn('Image compression fallback note:', compressErr);
+      }
+      setMediaUploadError('Photo could not be uploaded to cloud storage. Please try a smaller image or paste an image URL.');
+      return null;
     });
 
     activeUploadPromiseRef.current = uploadPromise;
@@ -456,7 +480,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     setFormVideoUrl(localPreviewUrl);
     setFormImageUrl('');
 
-    // Silent background upload - NO loading percentage bar, NO uploading bar
+    // Background cloud upload
     const uploadPromise = uploadMediaToCloud(file, {
       folder: 'videos',
       projectId: formId || 'proj-media'
@@ -468,10 +492,15 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
         setFormMimeType(result.mimeType);
         setFormFileSizeBytes(result.fileSizeBytes);
         setFormFileName(file.name);
+        setMediaUploadError(null);
       }
       return result;
     }).catch((err) => {
       console.warn('Background video upload note:', err);
+      setMediaUploadError(
+        'Cloud storage upload failed for this video file. Please paste a direct video/embed URL or configure Supabase/Firebase Storage permissions.'
+      );
+      return null;
     });
 
     activeUploadPromiseRef.current = uploadPromise;
@@ -578,10 +607,10 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     resetFormState();
     setIsModalOpen(false);
 
-    // 2. SILENT NON-BLOCKING BACKGROUND SYNC:
-    // If media is still uploading or has pending file, stream it to Supabase Cloud Storage in the background
-    // and seamlessly update the project with the permanent global CDN URL without blocking the user
-    if (videoFileToUpload || (finalVideoUrl.startsWith('blob:') && inFlightUploadPromise)) {
+    // 2. NON-BLOCKING BACKGROUND SYNC:
+    // If media is still uploading or has a pending file, finish syncing it to cloud storage
+    // and update the project with the permanent URL (or notify clearly if cloud storage rejects it).
+    if (finalVideoUrl.startsWith('blob:') && (videoFileToUpload || inFlightUploadPromise)) {
       (async () => {
         try {
           let cloudRes: any = null;
@@ -600,6 +629,8 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
             const upgradedProject: Project = {
               ...updatedProject,
               videoUrl: cloudRes.url,
+              imageUrl: undefined,
+              mediaType: 'video',
               mediaSource: 'uploaded_video',
               storagePath: cloudRes.storagePath || updatedProject.storagePath,
               mimeType: cloudRes.mimeType || updatedProject.mimeType,
@@ -608,14 +639,18 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
               updatedAt: new Date().toISOString()
             };
             onUpdateProject(upgradedProject);
+            showToast(`Video synced to cloud for "${updatedProject.title}".`);
+          } else {
+            showToast(`Warning: Video for "${updatedProject.title}" could not be saved to cloud storage. Use the URL tab or check storage permissions.`);
           }
         } catch (syncErr) {
           console.warn('Background project video upload sync note:', syncErr);
+          showToast(`Warning: Video upload failed for "${updatedProject.title}".`);
         }
       })();
     }
 
-    if (imageFileToUpload || (finalImageUrl.startsWith('blob:') && inFlightUploadPromise)) {
+    if (finalImageUrl.startsWith('blob:') && (imageFileToUpload || inFlightUploadPromise)) {
       (async () => {
         try {
           let cloudRes: any = null;
@@ -630,18 +665,35 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
             } catch (_) {}
           }
 
-          if (cloudRes && cloudRes.url && !cloudRes.url.startsWith('blob:')) {
+          let finalPersistedImageUrl =
+            cloudRes && cloudRes.url && !cloudRes.url.startsWith('blob:') ? cloudRes.url : '';
+
+          if (!finalPersistedImageUrl && imageFileToUpload) {
+            try {
+              finalPersistedImageUrl = await compressImageToDataUrl(imageFileToUpload);
+            } catch (compressErr) {
+              console.warn('Background photo compression fallback note:', compressErr);
+            }
+          }
+
+          if (finalPersistedImageUrl) {
             const upgradedProject: Project = {
               ...updatedProject,
-              imageUrl: cloudRes.url,
+              imageUrl: finalPersistedImageUrl,
+              videoUrl: undefined,
+              mediaType: 'image',
               mediaSource: 'uploaded_photo',
-              storagePath: cloudRes.storagePath || updatedProject.storagePath,
+              storagePath: cloudRes?.storagePath || updatedProject.storagePath,
               updatedAt: new Date().toISOString()
             };
             onUpdateProject(upgradedProject);
+            showToast(`Photo saved permanently for "${updatedProject.title}".`);
+          } else {
+            showToast(`Warning: Photo for "${updatedProject.title}" could not be saved to cloud storage. Try a smaller image or paste an image URL.`);
           }
         } catch (syncErr) {
           console.warn('Background project photo upload sync note:', syncErr);
+          showToast(`Warning: Photo upload failed for "${updatedProject.title}".`);
         }
       })();
     }

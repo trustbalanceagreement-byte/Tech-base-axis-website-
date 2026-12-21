@@ -47,6 +47,7 @@ import {
   getPackagesFromSupabase,
   getProjectCategoriesFromSupabase,
   getProjectsFromSupabase,
+  handleSupabaseUploadStream,
   supabaseServerClient,
   syncPackagesEnvelopeToSupabase,
   syncPackagesToSupabase,
@@ -243,6 +244,13 @@ export default async function handler(req: any, res: any) {
     return res.status(204).end();
   }
 
+  const subpath = resolveApiSubpath(req);
+
+  // Raw binary stream upload route must run BEFORE readAndParseRequestBody consumes req stream
+  if (subpath === '/supabase/upload') {
+    return handleSupabaseUploadStream(req, res);
+  }
+
   try {
     await readAndParseRequestBody(req);
   } catch (_) {}
@@ -250,8 +258,6 @@ export default async function handler(req: any, res: any) {
   try {
     await ensureOrchestratorHydrated();
   } catch (_) {}
-
-  const subpath = resolveApiSubpath(req);
 
   try {
     // 1. Health & safe notification status
