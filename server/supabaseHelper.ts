@@ -25,8 +25,8 @@ const SUPABASE_PROJECT_ID = (process.env.SUPABASE_PROJECT_ID || 'httjpsskqtgjtmj
 const SUPABASE_URL = (process.env.SUPABASE_URL || `https://${SUPABASE_PROJECT_ID}.supabase.co`).trim();
 const rawSecretKey = normalizeSupabaseKey(process.env.SUPABASE_SECRET_KEY);
 const rawLegacyServiceKey = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
-const SUPABASE_SERVICE_ROLE_KEY = rawSecretKey.startsWith('sb_secret_')
-  ? rawSecretKey
+const SUPABASE_SERVICE_ROLE_KEY = isJwtFormat(rawLegacyServiceKey)
+  ? rawLegacyServiceKey
   : rawLegacyServiceKey || rawSecretKey;
 
 export const VITE_SUPABASE_ANON_KEY = normalizeSupabaseKey(
