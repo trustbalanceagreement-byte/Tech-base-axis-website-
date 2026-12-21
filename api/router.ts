@@ -695,9 +695,15 @@ export default async function handler(req: any, res: any) {
       if (req.method === 'GET') {
         res.setHeader('Cache-Control', 'no-store');
         const cloud = await getProjectsFromSupabase();
+        if (cloud !== null) {
+          return res.status(200).json(Array.isArray(cloud) ? cloud : []);
+        }
         const local = getProjectsList();
-        const result = cloud !== null ? cloud : local;
-        return res.status(200).json(Array.isArray(result) ? result : []);
+        if (Array.isArray(local) && local.length > 0) {
+          return res.status(200).json(local);
+        }
+        // Supabase failed AND cold /tmp is empty — return 503 so clients keep showing fallback CDN instead of wiping to []
+        return res.status(503).json({ error: 'Cloud storage unavailable', cloudSynced: false });
       }
       if (req.method === 'POST') {
         const projects = parseBody(req);

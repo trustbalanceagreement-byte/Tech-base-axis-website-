@@ -19,9 +19,9 @@
       "photoURL": "/src/assets/images/bikram-ghosh-developer-avatar.webp",
       "role": "admin",
       "createdAt": "2026-01-10T08:30:00.000Z",
-      "lastLoginAt": "2026-11-18T20:41:09.254Z",
+      "lastLoginAt": "2026-12-21T13:08:29.263Z",
       "lastLogoutAt": null,
-      "lastActiveAt": "2026-11-18T20:41:55.305Z",
+      "lastActiveAt": "2026-12-21T13:08:29.263Z",
       "device": "Desktop / Win32"
     },
     "agnikx4@gmail.com": {
@@ -50,6 +50,39 @@
     }
   },
   "events": [
+    {
+      "id": "evt_1797858509263_utazd",
+      "userId": "tba-founder-verified",
+      "name": "Bikram Ghosh (Founder)",
+      "email": "techbaseaxis@gmail.com",
+      "photoURL": "/src/assets/images/bikram-ghosh-developer-avatar.webp",
+      "type": "login",
+      "timestamp": "2026-12-21T13:08:29.263Z",
+      "device": "Desktop / Win32",
+      "details": "Bikram Ghosh (Founder) logged in"
+    },
+    {
+      "id": "evt_1797858506901_3ixgu",
+      "userId": "tba-founder-verified",
+      "name": "Bikram Ghosh (Founder)",
+      "email": "techbaseaxis@gmail.com",
+      "photoURL": "/src/assets/images/bikram-ghosh-developer-avatar.webp",
+      "type": "login",
+      "timestamp": "2026-12-21T13:08:26.901Z",
+      "device": "Desktop / Win32",
+      "details": "Bikram Ghosh (Founder) logged in"
+    },
+    {
+      "id": "evt_1797858494358_mq2ho",
+      "userId": "tba-founder-verified",
+      "name": "Bikram Ghosh (Founder)",
+      "email": "techbaseaxis@gmail.com",
+      "photoURL": "/src/assets/images/bikram-ghosh-developer-avatar.webp",
+      "type": "logout",
+      "timestamp": "2026-12-21T13:08:14.358Z",
+      "device": "Desktop / Win32",
+      "details": "Bikram Ghosh (Founder) logged out"
+    },
     {
       "id": "evt_1795034469254_w3lmj",
       "userId": "tba-founder-verified",

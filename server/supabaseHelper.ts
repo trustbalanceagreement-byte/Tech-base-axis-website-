@@ -23,7 +23,11 @@ function isJwtFormat(key: string): boolean {
 
 const SUPABASE_PROJECT_ID = (process.env.SUPABASE_PROJECT_ID || 'httjpsskqtgjtmjgrjgs').trim();
 const SUPABASE_URL = (process.env.SUPABASE_URL || `https://${SUPABASE_PROJECT_ID}.supabase.co`).trim();
-const SUPABASE_SERVICE_ROLE_KEY = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+const rawSecretKey = normalizeSupabaseKey(process.env.SUPABASE_SECRET_KEY);
+const rawLegacyServiceKey = normalizeSupabaseKey(process.env.SUPABASE_SERVICE_ROLE_KEY);
+const SUPABASE_SERVICE_ROLE_KEY = rawSecretKey.startsWith('sb_secret_')
+  ? rawSecretKey
+  : rawLegacyServiceKey || rawSecretKey;
 
 export const VITE_SUPABASE_ANON_KEY = normalizeSupabaseKey(
   process.env.VITE_SUPABASE_ANON_KEY ||

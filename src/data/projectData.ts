@@ -777,13 +777,27 @@ export async function saveProjects(
     if (apiRes.ok) {
       const json = await apiRes.json().catch(() => null);
       if (json && json.cloudSynced === false) {
-        console.warn('[Projects Sync] Warning: server saved locally, but Supabase Storage sync failed:', json.error || 'unknown error');
+        const msg = json.error || 'Supabase Storage sync failed — saved only temporarily.';
+        console.warn('[Projects Sync] Warning: server saved locally, but Supabase Storage sync failed:', msg);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('tba_projects_sync_warning', { detail: msg }));
+        }
+      } else if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('tba_projects_sync_warning', { detail: null }));
       }
     } else {
-      console.warn('[Projects Sync] Warning: POST /api/projects returned HTTP', apiRes.status);
+      const msg = `Server returned HTTP ${apiRes.status} — changes may not persist permanently.`;
+      console.warn('[Projects Sync] Warning:', msg);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('tba_projects_sync_warning', { detail: msg }));
+      }
     }
-  } catch (apiErr) {
+  } catch (apiErr: any) {
+    const msg = apiErr?.message || 'Unable to reach server API — saved only on this device.';
     console.warn('[Projects Sync] POST /api/projects notice:', apiErr);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tba_projects_sync_warning', { detail: msg }));
+    }
   }
 
   // 5. BACKGROUND SYNC for legacy Firestore 'projects' collection (no merge: true so cleared fields actually clear!)

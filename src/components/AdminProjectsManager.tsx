@@ -122,10 +122,17 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
   // Cloud Diagnostics State
   const [cloudHealth, setCloudHealth] = useState<{ online: boolean; message: string } | null>(null);
   const [showCloudHelpModal, setShowCloudHelpModal] = useState<boolean>(false);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
 
-  // Check Firestore health on mount
+  // Check Firestore health on mount & listen for Supabase cloud sync failures
   useEffect(() => {
     checkFirestoreHealth().then(setCloudHealth).catch(() => {});
+    const onSyncWarn = (e: Event) => {
+      const detail = (e as CustomEvent<string | null>).detail;
+      setSyncWarning(detail || null);
+    };
+    window.addEventListener('tba_projects_sync_warning', onSyncWarn);
+    return () => window.removeEventListener('tba_projects_sync_warning', onSyncWarn);
   }, []);
 
   // Highlights & Metrics
@@ -734,6 +741,27 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
             onClick={() => setToastMessage(null)}
             className="text-neutral-400 hover:text-[#e61e2b] hover:bg-neutral-800/80 p-1 rounded-lg transition-colors ml-2 cursor-pointer"
             aria-label="Dismiss notification"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Cloud Sync Warning Banner (shown only if Supabase Storage rejects a save) */}
+      {syncWarning && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-950/60 px-4 py-3 flex items-start justify-between gap-3 text-xs font-mono text-amber-200">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-amber-300">Cloud Storage Sync Failed — Saved Temporarily Only</p>
+              <p className="text-amber-200/90 mt-0.5">{syncWarning}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncWarning(null)}
+            className="text-amber-300 hover:text-white p-1 cursor-pointer shrink-0"
+            aria-label="Dismiss warning"
           >
             <X className="w-3.5 h-3.5" />
           </button>
