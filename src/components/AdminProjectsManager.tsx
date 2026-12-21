@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Project, NavSection, MediaSourceType } from '../types';
-import { ProjectMediaPlayer, extractInstagramId, extractYouTubeId, extractVimeoId } from './ProjectMediaPlayer';
+import { ProjectMediaPlayer, extractInstagramId, extractYouTubeId, extractVimeoId, parseMediaUrl } from './ProjectMediaPlayer';
 import { 
   uploadMediaToCloud, 
   validateVideoFile, 
@@ -511,13 +511,21 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
       .map((t) => t.trim())
       .filter((t) => t.length > 0);
 
-    // Identify exact mediaSource
+    // Identify exact mediaSource cleanly (normalizing Instagram URLs to strip tracking params)
     let detectedMediaSource: Project['mediaSource'] = formMediaSource;
-    if (finalVideoUrl && extractInstagramId(finalVideoUrl)) {
+    const parsedVid = finalVideoUrl ? parseMediaUrl(finalVideoUrl) : null;
+    if (parsedVid?.platform === 'instagram') {
+      finalVideoUrl = parsedVid.normalizedUrl;
       detectedMediaSource = 'instagram_embed';
-    } else if (finalVideoUrl && extractYouTubeId(finalVideoUrl)) {
+    } else if (parsedVid?.platform === 'youtube') {
       detectedMediaSource = 'youtube_embed';
-    } else if (finalVideoUrl && (formMediaSource === 'uploaded_video' || formStoragePath || finalVideoUrl.startsWith('/uploads') || finalVideoUrl.includes('supabase.co'))) {
+    } else if (
+      finalVideoUrl &&
+      (formMediaSource === 'uploaded_video' ||
+        formStoragePath ||
+        finalVideoUrl.startsWith('/uploads') ||
+        finalVideoUrl.includes('supabase.co'))
+    ) {
       detectedMediaSource = 'uploaded_video';
     } else if (finalVideoUrl) {
       detectedMediaSource = 'external_video';
@@ -1294,39 +1302,50 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                       <div className="flex gap-2">
                         <input
                           type="url"
-                          placeholder="https://www.youtube.com/... or instagram.com/reel/... or vimeo.com/... or .mp4 / image URL"
+                          placeholder="Paste YouTube, Instagram Reel, Vimeo, Loom, Dailymotion, Google Drive, Facebook, .mp4, or image URL"
                           value={formVideoUrl || formImageUrl}
                           onChange={(e) => {
                             const val = e.target.value.trim();
                             setMediaUploadError(null);
+                            setFormStoragePath(undefined);
+                            setFormMimeType(undefined);
+                            setFormFileSizeBytes(undefined);
+                            setFormFileName(undefined);
+                            pendingVideoFileRef.current = null;
+                            pendingImageFileRef.current = null;
+
                             if (!val) {
                               setFormVideoUrl('');
                               setFormImageUrl('');
                               setFormMediaSource(undefined);
                               return;
                             }
-                            if (extractInstagramId(val)) {
+
+                            const parsed = parseMediaUrl(val);
+                            if (!parsed) {
+                              // Keep raw text while user is still typing a URL
                               setFormVideoUrl(val);
-                              setFormMediaSource('instagram_embed');
-                            } else if (extractYouTubeId(val)) {
-                              setFormVideoUrl(val);
-                              setFormMediaSource('youtube_embed');
-                            } else if (extractVimeoId(val)) {
-                              setFormVideoUrl(val);
+                              setFormImageUrl('');
                               setFormMediaSource('external_video');
-                            } else if (/\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(val)) {
-                              setFormVideoUrl(val);
-                              setFormMediaSource('external_video');
-                            } else if (/\.(png|jpe?g|webp|svg|gif|avif)(\?.*)?$/i.test(val)) {
-                              setFormImageUrl(val);
+                              return;
+                            }
+
+                            if (parsed.platform === 'image') {
+                              setFormImageUrl(parsed.normalizedUrl);
                               setFormVideoUrl('');
                               setFormMediaSource('uploaded_photo');
-                            } else if (val.includes('instagram.com') || val.includes('youtu') || val.includes('vimeo')) {
-                              setFormVideoUrl(val);
-                              setFormMediaSource('external_video');
+                            } else if (parsed.platform === 'instagram') {
+                              setFormVideoUrl(parsed.normalizedUrl);
+                              setFormImageUrl('');
+                              setFormMediaSource('instagram_embed');
+                            } else if (parsed.platform === 'youtube') {
+                              setFormVideoUrl(parsed.normalizedUrl);
+                              setFormImageUrl('');
+                              setFormMediaSource('youtube_embed');
                             } else {
-                              setFormImageUrl(val);
-                              setFormMediaSource('uploaded_photo');
+                              setFormVideoUrl(parsed.normalizedUrl);
+                              setFormImageUrl('');
+                              setFormMediaSource('external_video');
                             }
                           }}
                           className="flex-1 px-3.5 py-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-xs font-mono text-white focus:outline-none focus:border-[#e61e2b]"
@@ -1339,6 +1358,10 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                               setFormVideoUrl('');
                               setFormImageUrl('');
                               setFormMediaSource(undefined);
+                              setFormStoragePath(undefined);
+                              setFormMimeType(undefined);
+                              setFormFileSizeBytes(undefined);
+                              setFormFileName(undefined);
                               setUploadState('idle');
                             }}
                             className="px-3 py-2 rounded-xl bg-neutral-800 text-neutral-400 hover:text-white text-xs font-mono cursor-pointer"
@@ -1353,30 +1376,33 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                         {isInstagram && (
                           <span className="px-2.5 py-1 rounded-md text-[11px] font-mono bg-pink-950 text-pink-300 border border-pink-500/40 flex items-center gap-1.5 font-semibold animate-in fade-in">
                             <Instagram className="w-3.5 h-3.5 text-pink-400" />
-                            <span>Instagram Reel Embed Detected: In-app Player Ready</span>
+                            <span>Instagram Reel Detected • Clean URL • Redirect Blocked</span>
                           </span>
                         )}
 
                         {isYouTube && (
                           <span className="px-2.5 py-1 rounded-md text-[11px] font-mono bg-red-950 text-red-300 border border-red-500/40 flex items-center gap-1.5 font-semibold animate-in fade-in">
                             <Youtube className="w-3.5 h-3.5 text-red-400" />
-                            <span>YouTube HD Video Player Detected</span>
+                            <span>YouTube HD Inline Player Detected</span>
                           </span>
                         )}
 
                         {isVimeo && (
                           <span className="px-2.5 py-1 rounded-md text-[11px] font-mono bg-sky-950 text-sky-300 border border-sky-500/40 flex items-center gap-1.5 font-semibold animate-in fade-in">
                             <Video className="w-3.5 h-3.5 text-sky-400" />
-                            <span>Vimeo HD Player Detected</span>
+                            <span>Vimeo HD Inline Player Detected</span>
                           </span>
                         )}
 
-                        {!isInstagram && !isYouTube && !isVimeo && formVideoUrl && (
-                          <span className="px-2.5 py-1 rounded-md text-[11px] font-mono bg-blue-950 text-blue-300 border border-blue-500/40 flex items-center gap-1.5 animate-in fade-in">
-                            <Film className="w-3.5 h-3.5 text-blue-400" />
-                            <span>Direct Video Stream Connected</span>
-                          </span>
-                        )}
+                        {!isInstagram && !isYouTube && !isVimeo && formVideoUrl && (() => {
+                          const p = parseMediaUrl(formVideoUrl);
+                          return (
+                            <span className="px-2.5 py-1 rounded-md text-[11px] font-mono bg-blue-950 text-blue-300 border border-blue-500/40 flex items-center gap-1.5 animate-in fade-in">
+                              <Film className="w-3.5 h-3.5 text-blue-400" />
+                              <span>{p?.label || 'Embedded Video Player'} Connected • Redirect Blocked</span>
+                            </span>
+                          );
+                        })()}
 
                         {!formVideoUrl && formImageUrl && (
                           <span className="px-2.5 py-1 rounded-md text-[11px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 animate-in fade-in">
@@ -1385,6 +1411,12 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                           </span>
                         )}
                       </div>
+
+                      {isInstagram && (
+                        <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/30 text-[11px] font-mono text-amber-200 leading-relaxed">
+                          Instagram decides per Reel whether its embed plays inline or shows &quot;Watch on Instagram&quot;. Redirects are blocked here; for 100% guaranteed inline play on every Reel, either connect <code className="text-amber-300">INSTAGRAM_ACCESS_TOKEN</code> or upload the <code className="text-amber-300">.mp4</code> under the Video tab.
+                        </div>
+                      )}
                     </div>
 
                     {/* URL Live Player Preview */}

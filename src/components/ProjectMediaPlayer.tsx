@@ -32,26 +32,32 @@ export function extractInstagramId(url?: string): { id: string; type: 'reel' | '
   if (!url) return null;
   const clean = url.trim();
 
-  const reelMatch = clean.match(/instagram\.com\/(?:reels?|share\/reel)\/([A-Za-z0-9_-]+)/i) || 
-                    clean.match(/instagr\.am\/(?:reels?|share\/reel)\/([A-Za-z0-9_-]+)/i);
+  // Supports /reel/ID, /reels/ID, /share/reel/ID, and /{username}/reel/ID
+  const reelMatch =
+    clean.match(/instagram\.com\/(?:[^/?#]+\/)?(?:reels?|share\/reel)\/([A-Za-z0-9_-]+)/i) ||
+    clean.match(/instagr\.am\/(?:reels?|share\/reel)\/([A-Za-z0-9_-]+)/i);
   if (reelMatch) return { id: reelMatch[1], type: 'reel' };
 
-  const postMatch = clean.match(/instagram\.com\/p\/([A-Za-z0-9_-]+)/i) || 
-                    clean.match(/instagr\.am\/p\/([A-Za-z0-9_-]+)/i);
+  // Supports /p/ID and /{username}/p/ID
+  const postMatch =
+    clean.match(/instagram\.com\/(?:[^/?#]+\/)?p\/([A-Za-z0-9_-]+)/i) ||
+    clean.match(/instagr\.am\/p\/([A-Za-z0-9_-]+)/i);
   if (postMatch) return { id: postMatch[1], type: 'p' };
 
-  const tvMatch = clean.match(/instagram\.com\/tv\/([A-Za-z0-9_-]+)/i);
+  const tvMatch = clean.match(/instagram\.com\/(?:[^/?#]+\/)?tv\/([A-Za-z0-9_-]+)/i);
   if (tvMatch) return { id: tvMatch[1], type: 'reel' };
 
   return null;
 }
 
 /**
- * Extract YouTube ID (standard videos, shorts, youtu.be)
+ * Extract YouTube ID (standard videos, shorts, live, youtu.be)
  */
 export function extractYouTubeId(url?: string): string | null {
   if (!url) return null;
-  const match = url.trim().match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/i);
+  const match = url.trim().match(
+    /(?:youtube\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i
+  );
   return match ? match[1] : null;
 }
 
@@ -60,8 +66,196 @@ export function extractYouTubeId(url?: string): string | null {
  */
 export function extractVimeoId(url?: string): string | null {
   if (!url) return null;
-  const match = url.trim().match(/(?:vimeo\.com\/(?:video\/|channels\/(?:\w+\/)?|groups\/[^\/]*\/videos\/|album\/(?:\d+\/)?video\/|))([0-9]+)/i);
+  const match = url.trim().match(
+    /(?:vimeo\.com\/(?:video\/|channels\/(?:\w+\/)?|groups\/[^/]*\/videos\/|album\/(?:\d+\/)?video\/|))([0-9]+)/i
+  );
   return match ? match[1] : null;
+}
+
+export type ParsedMediaPlatform =
+  | 'instagram'
+  | 'youtube'
+  | 'vimeo'
+  | 'dailymotion'
+  | 'loom'
+  | 'streamable'
+  | 'gdrive'
+  | 'facebook'
+  | 'direct_video'
+  | 'image'
+  | 'generic_iframe';
+
+export interface ParsedMediaInfo {
+  platform: ParsedMediaPlatform;
+  label: string;
+  normalizedUrl: string;
+  embedUrl?: string;
+  instagram?: { id: string; type: 'reel' | 'p' };
+  youTubeId?: string;
+  vimeoId?: string;
+  isVideo: boolean;
+}
+
+export function isSafeMediaHttpUrl(raw?: string): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/')) return true;
+  if (trimmed.startsWith('blob:') || trimmed.startsWith('data:image/') || trimmed.startsWith('data:video/')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function parseMediaUrl(raw?: string): ParsedMediaInfo | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !isSafeMediaHttpUrl(trimmed)) return null;
+
+  // 1. Instagram Reel / Post / TV (cleanly strip tracking params)
+  const ig = extractInstagramId(trimmed);
+  if (ig) {
+    const normalizedUrl = `https://www.instagram.com/${ig.type}/${ig.id}/`;
+    return {
+      platform: 'instagram',
+      label: 'Instagram Reel',
+      normalizedUrl,
+      embedUrl: `${normalizedUrl}embed/`,
+      instagram: ig,
+      isVideo: true
+    };
+  }
+
+  // 2. YouTube / Shorts / Live
+  const yt = extractYouTubeId(trimmed);
+  if (yt) {
+    return {
+      platform: 'youtube',
+      label: 'YouTube HD',
+      normalizedUrl: `https://www.youtube.com/watch?v=${yt}`,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${yt}?rel=0&modestbranding=1&playsinline=1`,
+      youTubeId: yt,
+      isVideo: true
+    };
+  }
+
+  // 3. Vimeo
+  const vm = extractVimeoId(trimmed);
+  if (vm) {
+    return {
+      platform: 'vimeo',
+      label: 'Vimeo HD',
+      normalizedUrl: `https://vimeo.com/${vm}`,
+      embedUrl: `https://player.vimeo.com/video/${vm}?autoplay=0&title=0&byline=0`,
+      vimeoId: vm,
+      isVideo: true
+    };
+  }
+
+  // 4. Dailymotion
+  const dm = trimmed.match(/(?:dailymotion\.com\/video\/|dai\.ly\/)([a-zA-Z0-9]+)/i);
+  if (dm) {
+    return {
+      platform: 'dailymotion',
+      label: 'Dailymotion Video',
+      normalizedUrl: `https://www.dailymotion.com/video/${dm[1]}`,
+      embedUrl: `https://www.dailymotion.com/embed/video/${dm[1]}`,
+      isVideo: true
+    };
+  }
+
+  // 5. Loom
+  const loom = trimmed.match(/loom\.com\/(?:share|embed)\/([a-f0-9-]+)/i);
+  if (loom) {
+    return {
+      platform: 'loom',
+      label: 'Loom Video',
+      normalizedUrl: `https://www.loom.com/share/${loom[1]}`,
+      embedUrl: `https://www.loom.com/embed/${loom[1]}`,
+      isVideo: true
+    };
+  }
+
+  // 6. Streamable
+  const streamable = trimmed.match(/streamable\.com\/(?:e\/)?([a-zA-Z0-9]+)/i);
+  if (streamable) {
+    return {
+      platform: 'streamable',
+      label: 'Streamable Video',
+      normalizedUrl: `https://streamable.com/${streamable[1]}`,
+      embedUrl: `https://streamable.com/e/${streamable[1]}`,
+      isVideo: true
+    };
+  }
+
+  // 7. Google Drive video/file preview
+  const gdrive = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i)
+    || trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i);
+  if (gdrive) {
+    return {
+      platform: 'gdrive',
+      label: 'Google Drive Video',
+      normalizedUrl: `https://drive.google.com/file/d/${gdrive[1]}/view`,
+      embedUrl: `https://drive.google.com/file/d/${gdrive[1]}/preview`,
+      isVideo: true
+    };
+  }
+
+  // 8. Facebook Reel / Watch / Video
+  if (/(?:facebook\.com\/(?:reel\/|watch|.*\/videos\/)|fb\.watch\/)/i.test(trimmed)) {
+    return {
+      platform: 'facebook',
+      label: 'Facebook Video',
+      normalizedUrl: trimmed,
+      embedUrl: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(trimmed)}&show_text=false`,
+      isVideo: true
+    };
+  }
+
+  // 9. Direct Video Streams (.mp4, .webm, .ogg, .mov, .m4v, .m3u8, blob:, data:video/)
+  if (
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('data:video/') ||
+    /\.(mp4|webm|ogg|mov|m4v|m3u8)(\?.*)?$/i.test(trimmed) ||
+    trimmed.includes('/storage/v1/object/public/') && /\/videos\//i.test(trimmed)
+  ) {
+    return {
+      platform: 'direct_video',
+      label: 'Direct Video Stream',
+      normalizedUrl: trimmed,
+      isVideo: true
+    };
+  }
+
+  // 10. Direct Image URLs
+  if (
+    trimmed.startsWith('data:image/') ||
+    /\.(png|jpe?g|webp|svg|gif|avif)(\?.*)?$/i.test(trimmed)
+  ) {
+    return {
+      platform: 'image',
+      label: 'Web Image URL',
+      normalizedUrl: trimmed,
+      isVideo: false
+    };
+  }
+
+  // 11. Any other HTTP(S) embed/video URL -> sandboxed inline iframe
+  if (/^https?:\/\//i.test(trimmed)) {
+    return {
+      platform: 'generic_iframe',
+      label: 'Embedded Web Player',
+      normalizedUrl: trimmed,
+      embedUrl: trimmed,
+      isVideo: true
+    };
+  }
+
+  return null;
 }
 
 export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
@@ -91,10 +285,18 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
     }
   }, [hasVideo, hasImage, videoUrl, imageUrl]);
 
-  const instagramData = hasVideo ? extractInstagramId(videoUrl) : null;
-  const youTubeId = hasVideo ? extractYouTubeId(videoUrl) : null;
-  const vimeoId = hasVideo ? extractVimeoId(videoUrl) : null;
-  const isDirectVideo = hasVideo && !instagramData && !youTubeId && !vimeoId;
+  const parsedVideo = hasVideo ? parseMediaUrl(videoUrl) : null;
+  const instagramData = parsedVideo?.instagram || null;
+  const youTubeId = parsedVideo?.youTubeId || null;
+  const vimeoId = parsedVideo?.vimeoId || null;
+  const isIframeEmbed = Boolean(
+    parsedVideo &&
+      parsedVideo.platform !== 'instagram' &&
+      parsedVideo.platform !== 'youtube' &&
+      parsedVideo.platform !== 'vimeo' &&
+      parsedVideo.embedUrl
+  );
+  const isDirectVideo = hasVideo && !instagramData && !youTubeId && !vimeoId && !isIframeEmbed;
 
   // Native video player state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -191,6 +393,8 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
           <iframe
             src={`https://www.youtube-nocookie.com/embed/${youTubeId}?rel=0&modestbranding=1&playsinline=1`}
             className="w-full h-full border-0 rounded-xl"
+            referrerPolicy="no-referrer-when-downgrade"
+            sandbox="allow-scripts allow-same-origin allow-presentation"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             allowFullScreen
             title={title}
@@ -204,9 +408,38 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
           <iframe
             src={`https://player.vimeo.com/video/${vimeoId}?autoplay=0&title=0&byline=0`}
             className="w-full h-full border-0 rounded-xl"
+            referrerPolicy="no-referrer-when-downgrade"
+            sandbox="allow-scripts allow-same-origin allow-presentation"
             allow="autoplay; fullscreen; picture-in-picture"
             allowFullScreen
             title={title}
+          />
+        </div>
+      )}
+
+      {/* 2.75 UNIVERSAL EMBEDDED PLATFORM PLAYER (Dailymotion, Loom, Streamable, Google Drive, Facebook, Generic HTTPS) */}
+      {activeMedia === 'video' && isIframeEmbed && parsedVideo?.embedUrl && (
+        <div
+          className={`relative w-full bg-black overflow-hidden ${
+            parsedVideo.platform === 'facebook'
+              ? compact
+                ? 'h-[400px] sm:h-[460px]'
+                : 'h-[440px] sm:h-[540px]'
+              : 'aspect-video'
+          }`}
+        >
+          <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/80 backdrop-blur-md border border-neutral-700/60 text-[10px] font-mono text-neutral-200 pointer-events-none">
+            <Film className="w-3 h-3 text-[#e61e2b]" />
+            <span>{parsedVideo.label}</span>
+          </div>
+          <iframe
+            src={parsedVideo.embedUrl}
+            className="w-full h-full border-0 rounded-xl bg-black"
+            referrerPolicy="no-referrer-when-downgrade"
+            sandbox="allow-scripts allow-same-origin allow-presentation"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
+            title={`${title} - ${parsedVideo.label}`}
           />
         </div>
       )}
