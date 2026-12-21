@@ -166,17 +166,66 @@ export async function resolveActiveBucket(forceRefresh = false): Promise<string>
 
 export async function getSupabaseStorageStatus(): Promise<{
   hasServiceKey: boolean;
+  supabaseHost: string;
+  keyRole: string;
+  keyMatchesProject: boolean | null;
   configuredBucket: string;
   resolvedBucket: string;
   bucketFallbackUsed: boolean;
+  bucketsCount: number;
+  bucketNames: string[];
   lastError: string | null;
 }> {
+  let supabaseHost = '';
+  try {
+    supabaseHost = new URL(SUPABASE_URL).hostname;
+  } catch (_) {}
+
+  let keyRole = 'missing';
+  let keyMatchesProject: boolean | null = null;
+  if (SUPABASE_SERVICE_ROLE_KEY.startsWith('sb_secret_')) {
+    keyRole = 'sb_secret';
+  } else if (isJwtFormat(SUPABASE_SERVICE_ROLE_KEY)) {
+    try {
+      const payloadRaw = Buffer.from(SUPABASE_SERVICE_ROLE_KEY.split('.')[1], 'base64url').toString('utf8');
+      const payload = JSON.parse(payloadRaw);
+      keyRole = String(payload?.role || 'unknown');
+      const expectedRef = supabaseHost.split('.')[0];
+      if (payload?.ref && expectedRef) {
+        keyMatchesProject = String(payload.ref) === expectedRef;
+      }
+    } catch (_) {
+      keyRole = 'invalid_jwt';
+    }
+  } else if (SUPABASE_SERVICE_ROLE_KEY) {
+    keyRole = 'non_jwt';
+  }
+
+  let bucketNames: string[] = [];
+  if (hasSupabaseServiceKey) {
+    try {
+      const { data, error } = await supabaseServerClient.storage.listBuckets();
+      if (!error && Array.isArray(data)) {
+        bucketNames = data.map((b) => String(b.name || '')).filter(Boolean);
+      } else if (error) {
+        lastBucketError = error.message;
+      }
+    } catch (err: any) {
+      lastBucketError = err?.message || String(err);
+    }
+  }
+
   const resolved = await resolveActiveBucket(true);
   return {
     hasServiceKey: hasSupabaseServiceKey,
+    supabaseHost,
+    keyRole,
+    keyMatchesProject,
     configuredBucket: SUPABASE_BUCKET_NAME,
     resolvedBucket: resolved,
     bucketFallbackUsed: resolved !== SUPABASE_BUCKET_NAME,
+    bucketsCount: bucketNames.length,
+    bucketNames,
     lastError: lastBucketError
   };
 }
