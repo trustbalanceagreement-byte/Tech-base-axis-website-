@@ -464,7 +464,7 @@ export const SUPABASE_PROJECTS_URL = 'https://httjpsskqtgjtmjgrjgs.supabase.co/s
 export async function fetchPublicProjects(): Promise<Project[]> {
   const localEnv = readLocalEnvelope();
 
-  // 1. PRIMARY: Authoritative revision envelope in Cloud Firestore (synced across all devices & Vercel)
+  // 1. PRIMARY (when configured & writable): Authoritative revision envelope in Cloud Firestore
   try {
     const snap = await getDoc(doc(db, FIRESTORE_STATE_COLLECTION, FIRESTORE_STATE_DOC));
     if (snap.exists()) {
@@ -492,44 +492,59 @@ export async function fetchPublicProjects(): Promise<Project[]> {
     }
   } catch (_) {}
 
-  // If local already has a confirmed authoritative revision (rev > 0), never let a stale legacy CDN overwrite it
+  // 2. AUTHORITATIVE SERVER BRIDGE: Uncached /api/projects (reads real Supabase Storage bucket directly)
+  // Checked BEFORE the public CDN URL so stale cached CDN copies NEVER resurrect deleted projects
+  // or hide newly uploaded photos/videos on other devices.
+  try {
+    const res = await fetch(`/api/projects?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const serverProjects = await res.json();
+      if (Array.isArray(serverProjects)) {
+        // Use the server's list directly as the live source of truth (so deletions and edits propagate everywhere).
+        // Only preserve in-flight local blob: previews if this tab is actively uploading right now.
+        const withPending = localEnv
+          ? preserveLocalPendingMedia(serverProjects, localEnv.projects)
+          : serverProjects;
+        const cleaned = sortProjectsList(withPending.map(normalizeSingleMedia));
+        const published = cleaned.filter((p: Project) => p.status !== 'Draft');
+        const nextRev = Math.max(Date.now(), localEnv?.rev ?? 0);
+        writeLocalEnvelope({
+          v: 2,
+          rev: nextRev,
+          projects: cleaned,
+          deletedIds: [],
+          explicitlyCleared: cleaned.length === 0,
+          updatedAt: new Date(nextRev).toISOString()
+        });
+        return published;
+      }
+    }
+  } catch (_) {}
+
+  const deletedIds = localEnv?.deletedIds || readDeletedIds();
+
+  // 3. Fallback: Supabase Cloud CDN (only when /api/projects is unreachable, e.g., offline or static host)
+  try {
+    const supaRes = await fetch(`${SUPABASE_PROJECTS_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (supaRes.ok) {
+      const supaProjects = await supaRes.json();
+      if (Array.isArray(supaProjects)) {
+        const cleaned = sortProjectsList(filterOutDeleted(supaProjects, deletedIds).map(normalizeSingleMedia));
+        const published = cleaned.filter((p: Project) => p.status !== 'Draft');
+        writeLocalEnvelope({ v: 2, rev: localEnv?.rev ?? 0, projects: cleaned, deletedIds });
+        return published;
+      }
+    }
+  } catch (_) {}
+
+  // If local already has saved projects and both server & CDN are unreachable, keep showing local cache
   if (localEnv && localEnv.rev > 0) {
     return filterOutDeleted(localEnv.projects, localEnv.deletedIds)
       .map(normalizeSingleMedia)
       .filter((p) => p.status !== 'Draft');
   }
 
-  const deletedIds = localEnv?.deletedIds || readDeletedIds();
-
-  // 2. Read-only fallback to Supabase Cloud CDN (before first Firestore envelope write)
-  try {
-    const supaRes = await fetch(`${SUPABASE_PROJECTS_URL}?t=${Date.now()}`, { cache: 'no-cache' });
-    if (supaRes.ok) {
-      const supaProjects = await supaRes.json();
-      if (Array.isArray(supaProjects)) {
-        const cleaned = sortProjectsList(filterOutDeleted(supaProjects, deletedIds).map(normalizeSingleMedia));
-        const published = cleaned.filter((p: Project) => p.status !== 'Draft');
-        writeLocalEnvelope({ v: 2, rev: 0, projects: cleaned, deletedIds });
-        return published;
-      }
-    }
-  } catch (_) {}
-
-  // 3. Read-only fallback to /api/projects server backend
-  try {
-    const res = await fetch('/api/projects', { cache: 'no-store' });
-    if (res.ok) {
-      const serverProjects = await res.json();
-      if (Array.isArray(serverProjects)) {
-        const cleaned = sortProjectsList(filterOutDeleted(serverProjects, deletedIds).map(normalizeSingleMedia));
-        const published = cleaned.filter((p: Project) => p.status !== 'Draft');
-        writeLocalEnvelope({ v: 2, rev: 0, projects: cleaned, deletedIds });
-        return published;
-      }
-    }
-  } catch (_) {}
-
-  // 4. Read-only fallback to legacy Cloud Firestore 'projects' collection
+  // 4. Last-resort fallback: legacy Cloud Firestore 'projects' collection
   try {
     const querySnapshot = await getDocs(collection(db, 'projects'));
     if (!querySnapshot.empty) {
@@ -752,14 +767,24 @@ export async function saveProjects(
     }
   }
 
-  // 4. SERVER API SYNC (updates local server projects.json + Supabase if server has service key)
+  // 4. SERVER API SYNC (updates local server projects.json + real Supabase Storage bucket)
   try {
-    await fetch('/api/projects', {
+    const apiRes = await fetch('/api/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(normalizedProjects)
-    }).catch(() => {});
-  } catch (_) {}
+    });
+    if (apiRes.ok) {
+      const json = await apiRes.json().catch(() => null);
+      if (json && json.cloudSynced === false) {
+        console.warn('[Projects Sync] Warning: server saved locally, but Supabase Storage sync failed:', json.error || 'unknown error');
+      }
+    } else {
+      console.warn('[Projects Sync] Warning: POST /api/projects returned HTTP', apiRes.status);
+    }
+  } catch (apiErr) {
+    console.warn('[Projects Sync] POST /api/projects notice:', apiErr);
+  }
 
   // 5. BACKGROUND SYNC for legacy Firestore 'projects' collection (no merge: true so cleared fields actually clear!)
   (async () => {

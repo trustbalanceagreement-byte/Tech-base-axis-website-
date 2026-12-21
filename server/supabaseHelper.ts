@@ -31,7 +31,13 @@ export const VITE_SUPABASE_ANON_KEY = normalizeSupabaseKey(
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh0dGpwc3NrcXRnanRtamdyamdzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE3MTUzNzgsImV4cCI6MjEwNzI5MTM3OH0.eVOKyUCewMVfjxd7ACwu1GnsnL4ZK2NrKhyw7VAm0Fw'
 );
 
-export const SUPABASE_BUCKET_NAME = (process.env.SUPABASE_STORAGE_BUCKET || 'Tech Base Axis Storege').trim();
+export const SUPABASE_BUCKET_NAME = normalizeSupabaseKey(
+  process.env.SUPABASE_STORAGE_BUCKET || 'Tech Base Axis Storege'
+) || 'Tech Base Axis Storege';
+
+const KNOWN_BUCKET_FALLBACK = 'Tech Base Axis Storege';
+let cachedResolvedBucket: string | null = null;
+let lastBucketError: string | null = null;
 
 export const hasSupabaseServiceKey = Boolean(
   SUPABASE_SERVICE_ROLE_KEY &&
@@ -98,22 +104,101 @@ function getReadClient() {
 }
 
 /**
+ * Resolves the real, existing Supabase Storage bucket name.
+ * Handles accidental typos/quotes in process.env.SUPABASE_STORAGE_BUCKET on Vercel
+ * (e.g., 'Storage' vs the actual bucket name 'Tech Base Axis Storege').
+ */
+export async function resolveActiveBucket(forceRefresh = false): Promise<string> {
+  if (cachedResolvedBucket && !forceRefresh) {
+    return cachedResolvedBucket;
+  }
+
+  if (!hasSupabaseServiceKey) {
+    return SUPABASE_BUCKET_NAME;
+  }
+
+  try {
+    const { data: buckets, error } = await supabaseServerClient.storage.listBuckets();
+    if (!error && Array.isArray(buckets) && buckets.length > 0) {
+      const names = buckets.map((b) => String(b.name || '')).filter(Boolean);
+      const exactConfigured = names.find((n) => n === SUPABASE_BUCKET_NAME);
+      if (exactConfigured) {
+        cachedResolvedBucket = exactConfigured;
+        lastBucketError = null;
+        return exactConfigured;
+      }
+
+      const exactKnown = names.find((n) => n === KNOWN_BUCKET_FALLBACK);
+      if (exactKnown) {
+        console.warn(
+          `[Supabase Sync] Configured bucket "${SUPABASE_BUCKET_NAME}" not found; auto-resolved to existing bucket "${exactKnown}".`
+        );
+        cachedResolvedBucket = exactKnown;
+        lastBucketError = null;
+        return exactKnown;
+      }
+
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const targetNorm = norm(SUPABASE_BUCKET_NAME);
+      const fuzzy =
+        names.find((n) => norm(n) === targetNorm) ||
+        names.find((n) => norm(n).includes('techbaseaxis')) ||
+        buckets.find((b) => Boolean(b.public))?.name ||
+        names[0];
+
+      if (fuzzy) {
+        console.warn(
+          `[Supabase Sync] Configured bucket "${SUPABASE_BUCKET_NAME}" not found; auto-resolved to "${fuzzy}".`
+        );
+        cachedResolvedBucket = fuzzy;
+        lastBucketError = null;
+        return fuzzy;
+      }
+    } else if (error) {
+      lastBucketError = error.message;
+    }
+  } catch (err: any) {
+    lastBucketError = err?.message || String(err);
+  }
+
+  return SUPABASE_BUCKET_NAME;
+}
+
+export async function getSupabaseStorageStatus(): Promise<{
+  hasServiceKey: boolean;
+  configuredBucket: string;
+  resolvedBucket: string;
+  bucketFallbackUsed: boolean;
+  lastError: string | null;
+}> {
+  const resolved = await resolveActiveBucket(true);
+  return {
+    hasServiceKey: hasSupabaseServiceKey,
+    configuredBucket: SUPABASE_BUCKET_NAME,
+    resolvedBucket: resolved,
+    bucketFallbackUsed: resolved !== SUPABASE_BUCKET_NAME,
+    lastError: lastBucketError
+  };
+}
+
+/**
  * Verifies that the Supabase Storage bucket exists and is configured for public access
  */
 export async function verifyBucketPublicAccess(): Promise<{ public: boolean; name: string }> {
+  const bucketName = await resolveActiveBucket();
   if (!hasSupabaseServiceKey) {
-    return { public: true, name: SUPABASE_BUCKET_NAME };
+    return { public: true, name: bucketName };
   }
   try {
-    const { data, error } = await supabaseServerClient.storage.getBucket(SUPABASE_BUCKET_NAME);
+    const { data, error } = await supabaseServerClient.storage.getBucket(bucketName);
     if (error) {
-      logStorageWriteWarning(`bucket ${SUPABASE_BUCKET_NAME}`, error);
-      return { public: true, name: SUPABASE_BUCKET_NAME };
+      logStorageWriteWarning(`bucket ${bucketName}`, error);
+      return { public: true, name: bucketName };
     }
-    return { public: Boolean(data?.public), name: SUPABASE_BUCKET_NAME };
+    return { public: Boolean(data?.public), name: bucketName };
   } catch (err: any) {
-    logStorageWriteWarning(`bucket ${SUPABASE_BUCKET_NAME}`, err);
-    return { public: true, name: SUPABASE_BUCKET_NAME };
+    logStorageWriteWarning(`bucket ${bucketName}`, err);
+    return { public: true, name: bucketName };
   }
 }
 
@@ -125,26 +210,42 @@ export async function uploadBufferToSupabase(
   buffer: Buffer,
   filePath: string,
   contentType: string = 'application/octet-stream'
-): Promise<{ url: string; fullPath: string; filename: string }> {
+): Promise<{ url: string; fullPath: string; filename: string; bucket: string }> {
   if (!hasSupabaseServiceKey) {
     throw new Error('SUPABASE_SERVICE_ROLE_KEY is not configured on the server.');
   }
 
-  const { data, error } = await supabaseServerClient.storage
-    .from(SUPABASE_BUCKET_NAME)
+  let bucketName = await resolveActiveBucket();
+  let { data, error } = await supabaseServerClient.storage
+    .from(bucketName)
     .upload(filePath, buffer, {
       contentType,
       upsert: true
     });
 
+  if (error && /bucket not found/i.test(String(error.message || ''))) {
+    bucketName = await resolveActiveBucket(true);
+    const retry = await supabaseServerClient.storage
+      .from(bucketName)
+      .upload(filePath, buffer, {
+        contentType,
+        upsert: true
+      });
+    data = retry.data;
+    error = retry.error;
+  }
+
   if (error) {
+    lastBucketError = error.message;
     logStorageWriteWarning(filePath, error);
     throw new Error(`Supabase upload error: ${error.message}`);
   }
 
+  lastBucketError = null;
+
   // Use the public Anon Client with VITE_SUPABASE_ANON_KEY to generate verified public CDN URL
   const { data: pubData } = supabaseAnonClient.storage
-    .from(SUPABASE_BUCKET_NAME)
+    .from(bucketName)
     .getPublicUrl(filePath);
 
   if (!pubData || !pubData.publicUrl) {
@@ -153,8 +254,9 @@ export async function uploadBufferToSupabase(
 
   return {
     url: pubData.publicUrl,
-    fullPath: data?.fullPath || `${SUPABASE_BUCKET_NAME}/${filePath}`,
-    filename: filePath.split('/').pop() || 'media_file'
+    fullPath: data?.fullPath || `${bucketName}/${filePath}`,
+    filename: filePath.split('/').pop() || 'media_file',
+    bucket: bucketName
   };
 }
 
@@ -169,18 +271,34 @@ export async function syncProjectsToSupabase(projects: any[]): Promise<boolean> 
   }
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(projects, null, 2), 'utf8');
-    const { error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+    let bucketName = await resolveActiveBucket();
+    let { error } = await supabaseServerClient.storage
+      .from(bucketName)
       .upload('projects/projects.json', jsonBuffer, {
         contentType: 'application/json',
+        cacheControl: '0',
         upsert: true
       });
+    if (error && /bucket not found/i.test(String(error.message || ''))) {
+      bucketName = await resolveActiveBucket(true);
+      const retry = await supabaseServerClient.storage
+        .from(bucketName)
+        .upload('projects/projects.json', jsonBuffer, {
+          contentType: 'application/json',
+          cacheControl: '0',
+          upsert: true
+        });
+      error = retry.error;
+    }
     if (error) {
+      lastBucketError = error.message;
       logStorageWriteWarning('projects.json', error);
       return false;
     }
+    lastBucketError = null;
     return true;
-  } catch (err) {
+  } catch (err: any) {
+    lastBucketError = err?.message || String(err);
     logStorageWriteWarning('projects.json', err);
     return false;
   }
@@ -191,8 +309,9 @@ export async function syncProjectsToSupabase(projects: any[]): Promise<boolean> 
  */
 export async function getProjectsFromSupabase(): Promise<any[] | null> {
   try {
+    const bucketName = await resolveActiveBucket();
     const { data, error } = await getReadClient().storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .download('projects/projects.json');
     if (error || !data) return null;
     const text = await data.text();
@@ -213,8 +332,9 @@ export async function syncProjectCategoriesToSupabase(categories: string[]): Pro
   }
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(categories, null, 2), 'utf8');
+    const bucketName = await resolveActiveBucket();
     const { error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .upload('projects/categories.json', jsonBuffer, {
         contentType: 'application/json',
         cacheControl: '0',
@@ -236,8 +356,9 @@ export async function syncProjectCategoriesToSupabase(categories: string[]): Pro
  */
 export async function getProjectCategoriesFromSupabase(): Promise<string[] | null> {
   try {
+    const bucketName = await resolveActiveBucket();
     const { data, error } = await getReadClient().storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .download('projects/categories.json');
     if (error || !data) return null;
     const text = await data.text();
@@ -259,10 +380,12 @@ export async function syncPackagesToSupabase(packages: any[]): Promise<boolean> 
   }
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(packages, null, 2), 'utf8');
+    const bucketName = await resolveActiveBucket();
     const { error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .upload('packages/packages.json', jsonBuffer, {
         contentType: 'application/json',
+        cacheControl: '0',
         upsert: true
       });
     if (error) {
@@ -281,8 +404,9 @@ export async function syncPackagesToSupabase(packages: any[]): Promise<boolean> 
  */
 export async function getPackagesFromSupabase(): Promise<any[] | null> {
   try {
+    const bucketName = await resolveActiveBucket();
     const { data, error } = await getReadClient().storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .download('packages/packages.json');
     if (error || !data) return null;
     const text = await data.text();
@@ -304,8 +428,9 @@ export async function syncPackagesEnvelopeToSupabase(env: any): Promise<boolean>
   }
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(env, null, 2), 'utf8');
+    const bucketName = await resolveActiveBucket();
     const { error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .upload('packages/packages-v2.json', jsonBuffer, {
         contentType: 'application/json',
         cacheControl: '0',
@@ -324,8 +449,9 @@ export async function syncPackagesEnvelopeToSupabase(env: any): Promise<boolean>
 
 export async function getPackagesEnvelopeFromSupabase(): Promise<any | null> {
   try {
+    const bucketName = await resolveActiveBucket();
     const { data, error } = await getReadClient().storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .download('packages/packages-v2.json');
     if (error || !data) return null;
     const parsed = JSON.parse(await data.text());
@@ -346,8 +472,9 @@ export async function syncInquiriesToSupabase(inquiries: any[]): Promise<boolean
   }
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(inquiries, null, 2), 'utf8');
+    const bucketName = await resolveActiveBucket();
     const { error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .upload('inquiries/inquiries.json', jsonBuffer, {
         contentType: 'application/json',
         cacheControl: '0',
@@ -367,8 +494,9 @@ export async function syncInquiriesToSupabase(inquiries: any[]): Promise<boolean
 export async function getInquiriesFromSupabase(): Promise<any[] | null> {
   if (!hasSupabaseServiceKey) return null;
   try {
+    const bucketName = await resolveActiveBucket();
     const { data, error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .download('inquiries/inquiries.json');
     if (error || !data) return null;
     const parsed = JSON.parse(await data.text());
@@ -382,8 +510,9 @@ export async function syncDeletedInquiriesToSupabase(deletedIds: string[]): Prom
   if (!hasSupabaseServiceKey) return false;
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(deletedIds, null, 2), 'utf8');
+    const bucketName = await resolveActiveBucket();
     const { error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .upload('inquiries/deleted_inquiries.json', jsonBuffer, {
         contentType: 'application/json',
         cacheControl: '0',
@@ -403,8 +532,9 @@ export async function syncDeletedInquiriesToSupabase(deletedIds: string[]): Prom
 export async function getDeletedInquiriesFromSupabase(): Promise<string[] | null> {
   if (!hasSupabaseServiceKey) return null;
   try {
+    const bucketName = await resolveActiveBucket();
     const { data, error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .download('inquiries/deleted_inquiries.json');
     if (error || !data) return null;
     const parsed = JSON.parse(await data.text());
@@ -418,8 +548,9 @@ export async function syncAdminDevicesToSupabase(deviceIds: string[]): Promise<b
   if (!hasSupabaseServiceKey) return false;
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(deviceIds, null, 2), 'utf8');
+    const bucketName = await resolveActiveBucket();
     const { error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .upload('admin/devices.json', jsonBuffer, {
         contentType: 'application/json',
         cacheControl: '0',
@@ -439,8 +570,9 @@ export async function syncAdminDevicesToSupabase(deviceIds: string[]): Promise<b
 export async function getAdminDevicesFromSupabase(): Promise<string[] | null> {
   if (!hasSupabaseServiceKey) return null;
   try {
+    const bucketName = await resolveActiveBucket();
     const { data, error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .download('admin/devices.json');
     if (error || !data) return null;
     const parsed = JSON.parse(await data.text());
@@ -454,8 +586,9 @@ export async function syncAdminDataToSupabase(storagePath: string, payload: unkn
   if (!hasSupabaseServiceKey) return false;
   try {
     const jsonBuffer = Buffer.from(JSON.stringify(payload, null, 2), 'utf8');
+    const bucketName = await resolveActiveBucket();
     const { error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .upload(storagePath, jsonBuffer, {
         contentType: 'application/json',
         cacheControl: '0',
@@ -475,8 +608,9 @@ export async function syncAdminDataToSupabase(storagePath: string, payload: unkn
 export async function getAdminDataFromSupabase<T = any>(storagePath: string): Promise<T | null> {
   if (!hasSupabaseServiceKey) return null;
   try {
+    const bucketName = await resolveActiveBucket();
     const { data, error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .download(storagePath);
     if (error || !data) return null;
     return JSON.parse(await data.text()) as T;
@@ -543,24 +677,17 @@ export async function handleSupabaseUploadStream(req: any, res: any) {
           return;
         }
 
-        // Upload buffer to Supabase and retrieve public CDN URL using VITE_SUPABASE_ANON_KEY
+        // Upload buffer to Supabase and retrieve public CDN URL using the resolved real bucket
         const result = await uploadBufferToSupabase(fullBuffer, storagePath, contentType);
-
-        // Also double-check public URL with supabaseAnonClient using VITE_SUPABASE_ANON_KEY
-        const { data: anonPubData } = supabaseAnonClient.storage
-          .from(SUPABASE_BUCKET_NAME)
-          .getPublicUrl(storagePath);
-
-        const finalPublicUrl = anonPubData?.publicUrl || result.url;
 
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({
           success: true,
-          url: finalPublicUrl,
+          url: result.url,
           fullPath: result.fullPath,
           filename: safeFilename,
-          bucket: SUPABASE_BUCKET_NAME,
+          bucket: result.bucket,
           isPublic: true,
           anonKeyVerified: Boolean(VITE_SUPABASE_ANON_KEY)
         }));

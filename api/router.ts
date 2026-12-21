@@ -42,12 +42,13 @@ import {
 } from '../server/inquiryHelper.js';
 import { resolveInstagramMedia } from '../server/instagramMediaHelper.js';
 import {
-  SUPABASE_BUCKET_NAME,
   getPackagesEnvelopeFromSupabase,
   getPackagesFromSupabase,
   getProjectCategoriesFromSupabase,
   getProjectsFromSupabase,
+  getSupabaseStorageStatus,
   handleSupabaseUploadStream,
+  resolveActiveBucket,
   supabaseServerClient,
   syncPackagesEnvelopeToSupabase,
   syncPackagesToSupabase,
@@ -215,7 +216,8 @@ const inquiryPathFor = (id: string) => `${INQUIRY_FOLDER}/${id}.json`;
 
 async function readInquiryOneFromSupabase(id: string): Promise<any | null> {
   try {
-    const { data, error } = await supabaseServerClient.storage.from(SUPABASE_BUCKET_NAME).download(inquiryPathFor(id));
+    const bucketName = await resolveActiveBucket();
+    const { data, error } = await supabaseServerClient.storage.from(bucketName).download(inquiryPathFor(id));
     if (error || !data) return null;
     return JSON.parse(await data.text());
   } catch {
@@ -225,9 +227,10 @@ async function readInquiryOneFromSupabase(id: string): Promise<any | null> {
 
 async function writeInquiryOneToSupabase(id: string, value: any): Promise<boolean> {
   try {
+    const bucketName = await resolveActiveBucket();
     const body = new Blob([JSON.stringify(value)], { type: 'application/json' });
     const { error } = await supabaseServerClient.storage
-      .from(SUPABASE_BUCKET_NAME)
+      .from(bucketName)
       .upload(inquiryPathFor(id), body, { contentType: 'application/json', cacheControl: '0', upsert: true });
     return !error;
   } catch {
@@ -370,7 +373,8 @@ export default async function handler(req: any, res: any) {
         if (!id) return res.status(400).json({ error: 'Missing id' });
         deleteInquiry(rawId || id);
         try {
-          await supabaseServerClient.storage.from(SUPABASE_BUCKET_NAME).remove([inquiryPathFor(id)]);
+          const bucketName = await resolveActiveBucket();
+          await supabaseServerClient.storage.from(bucketName).remove([inquiryPathFor(id)]);
         } catch (_) {}
         return res.status(200).json({ success: true });
       }
@@ -388,8 +392,9 @@ export default async function handler(req: any, res: any) {
         }
 
         try {
+          const bucketName = await resolveActiveBucket();
           const { data: files, error } = await supabaseServerClient.storage
-            .from(SUPABASE_BUCKET_NAME)
+            .from(bucketName)
             .list(INQUIRY_FOLDER, { limit: 300, sortBy: { column: 'created_at', order: 'desc' } });
           if (!error && Array.isArray(files)) {
             const names = files.filter((f: any) => f.name.endsWith('.json')).slice(0, 300);
@@ -680,18 +685,32 @@ export default async function handler(req: any, res: any) {
       return res.status(405).json({ error: 'Method not allowed' });
     }
 
+    if (subpath === '/supabase/status') {
+      if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+      const status = await getSupabaseStorageStatus();
+      return res.status(200).json(status);
+    }
+
     if (subpath === '/projects') {
       if (req.method === 'GET') {
         res.setHeader('Cache-Control', 'no-store');
         const cloud = await getProjectsFromSupabase();
-        return res.status(200).json(cloud || getProjectsList());
+        const local = getProjectsList();
+        const result = cloud !== null ? cloud : local;
+        return res.status(200).json(Array.isArray(result) ? result : []);
       }
       if (req.method === 'POST') {
         const projects = parseBody(req);
         if (!Array.isArray(projects)) return res.status(400).json({ error: 'Expected array' });
         saveProjectsList(projects);
         const cloudSynced = await syncProjectsToSupabase(projects);
-        return res.status(200).json({ success: true, count: projects.length, cloudSynced });
+        const status = cloudSynced ? null : await getSupabaseStorageStatus();
+        return res.status(200).json({
+          success: true,
+          count: projects.length,
+          cloudSynced,
+          error: cloudSynced ? undefined : status?.lastError || 'Supabase sync failed'
+        });
       }
       return res.status(405).json({ error: 'Method not allowed' });
     }

@@ -357,14 +357,14 @@ app.get("/api/projects", async (_req, res) => {
 });
 
 // POST /api/projects - Saves projects list from admin
-app.post("/api/projects", (req, res) => {
+app.post("/api/projects", async (req, res) => {
   try {
     const projects = req.body;
     if (Array.isArray(projects)) {
       fs.writeFileSync(projectsFilePath, JSON.stringify(projects, null, 2), "utf8");
       // Cloud persistence to Supabase bucket
-      syncProjectsToSupabase(projects).catch(() => {});
-      return res.status(200).json({ success: true, count: projects.length });
+      const cloudSynced = await syncProjectsToSupabase(projects).catch(() => false);
+      return res.status(200).json({ success: true, count: projects.length, cloudSynced });
     }
     res.status(400).json({ error: "Expected an array of projects" });
   } catch (err: any) {
