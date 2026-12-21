@@ -294,9 +294,13 @@ app.get("/api/instagram-media", async (req, res) => {
 app.get("/api/project-categories", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
+    const localCatsPath = path.join(dataDir, "project_categories.json");
+    if (fs.existsSync(localCatsPath)) {
+      return res.status(200).json({ success: true, categories: getProjectCategoriesList() });
+    }
     const supaCats = await getProjectCategoriesFromSupabase();
-    const cleanedSupa = sanitizeProjectCategories(supaCats);
-    if (cleanedSupa.length > 0) {
+    if (Array.isArray(supaCats)) {
+      const cleanedSupa = sanitizeProjectCategories(supaCats);
       saveProjectCategoriesList(cleanedSupa);
       return res.status(200).json({ success: true, categories: cleanedSupa });
     }
@@ -312,10 +316,10 @@ app.post("/api/project-categories", async (req, res) => {
   if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
   try {
     const rawList = Array.isArray(req.body) ? req.body : req.body?.categories;
-    const saved = saveProjectCategoriesList(rawList);
-    if (saved.length === 0) {
-      return res.status(400).json({ error: "At least one valid category name is required." });
+    if (!Array.isArray(rawList)) {
+      return res.status(400).json({ error: "Expected categories array." });
     }
+    const saved = saveProjectCategoriesList(rawList);
     const cloudSynced = await syncProjectCategoriesToSupabase(saved);
     return res.status(200).json({ success: true, categories: saved, cloudSynced });
   } catch (err: any) {

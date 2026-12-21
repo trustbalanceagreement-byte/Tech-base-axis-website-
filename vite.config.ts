@@ -340,9 +340,15 @@ function onesignalDevApiPlugin(): Plugin {
         res.setHeader('Cache-Control', 'no-store');
         if (req.method === 'GET') {
           try {
+            const localCatsPath = path.join(process.cwd(), 'data', 'project_categories.json');
+            if (fs.existsSync(localCatsPath)) {
+              res.statusCode = 200;
+              res.end(JSON.stringify({ success: true, categories: getProjectCategoriesList() }));
+              return;
+            }
             const supaCats = await getProjectCategoriesFromSupabase();
-            const cleanedSupa = sanitizeProjectCategories(supaCats);
-            if (cleanedSupa.length > 0) {
+            if (Array.isArray(supaCats)) {
+              const cleanedSupa = sanitizeProjectCategories(supaCats);
               saveProjectCategoriesList(cleanedSupa);
               res.statusCode = 200;
               res.end(JSON.stringify({ success: true, categories: cleanedSupa }));
@@ -367,12 +373,12 @@ function onesignalDevApiPlugin(): Plugin {
           try {
             const payload = await readJsonBody(req);
             const rawList = Array.isArray(payload) ? payload : payload?.categories;
-            const saved = saveProjectCategoriesList(rawList);
-            if (saved.length === 0) {
+            if (!Array.isArray(rawList)) {
               res.statusCode = 400;
-              res.end(JSON.stringify({ error: 'At least one valid category name is required.' }));
+              res.end(JSON.stringify({ error: 'Expected categories array.' }));
               return;
             }
+            const saved = saveProjectCategoriesList(rawList);
             const cloudSynced = await syncProjectCategoriesToSupabase(saved);
             res.statusCode = 200;
             res.end(JSON.stringify({ success: true, categories: saved, cloudSynced }));

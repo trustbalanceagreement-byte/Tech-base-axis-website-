@@ -206,8 +206,8 @@ export function useSectionSEO(activeSection: NavSection) {
   useEffect(() => {
     const config = SECTION_SEO_MAP[activeSection] || SECTION_SEO_MAP.home;
 
-    // Update document title
-    document.title = config.title;
+    // Keep a consistent app/browser title across all sections (avoids per-section headers in installed webapp mode)
+    document.title = 'TECH BASE AXIS';
 
     // Update standard meta tags with primary keyword leading the list
     const combinedKeywords = [config.primaryKeyword, ...config.secondaryKeywords].join(', ');

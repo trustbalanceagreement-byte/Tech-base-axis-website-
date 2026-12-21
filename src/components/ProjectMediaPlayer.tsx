@@ -611,16 +611,17 @@ const InstagramReelPlayer: React.FC<{
     );
   }
 
-  // Fallback: strictly sandboxed Instagram embed iframe — blocks ALL popups & redirects to Instagram web/app
+  // Fallback: strictly sandboxed Instagram embed iframe — blocks ALL popups & redirects to Instagram web/app.
+  // On mobile, crops the bottom footer (Like, Comment, Share, Save, likes count) while keeping the top profile header and video visible.
   return (
     <div
-      className={`relative w-full overflow-hidden flex items-center justify-center bg-black ${
-        compact ? 'h-[400px] sm:h-[460px]' : 'h-[440px] sm:h-[540px]'
+      className={`relative w-full overflow-hidden bg-black ${
+        compact ? 'h-[370px] sm:h-[460px]' : 'h-[410px] sm:h-[540px]'
       }`}
     >
       <iframe
         src={`https://www.instagram.com/${type}/${id}/embed/`}
-        className="w-full h-full border-0 pointer-events-auto max-w-full"
+        className="absolute top-0 left-0 w-full h-[calc(100%+124px)] sm:h-full border-0 pointer-events-auto max-w-full"
         allowFullScreen
         scrolling="no"
         referrerPolicy="no-referrer-when-downgrade"

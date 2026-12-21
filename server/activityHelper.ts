@@ -718,8 +718,9 @@ export function getProjectCategoriesList(): string[] {
     if (fs.existsSync(projectCategoriesFilePath)) {
       const raw = fs.readFileSync(projectCategoriesFilePath, 'utf8');
       const parsed = JSON.parse(raw);
-      const cleaned = sanitizeProjectCategories(parsed);
-      if (cleaned.length > 0) return cleaned;
+      if (Array.isArray(parsed)) {
+        return sanitizeProjectCategories(parsed);
+      }
     }
   } catch (err) {
     console.error('Error reading project categories file:', err);
@@ -729,7 +730,6 @@ export function getProjectCategoriesList(): string[] {
 
 export function saveProjectCategoriesList(categories: any[]): string[] {
   const cleaned = sanitizeProjectCategories(categories);
-  if (cleaned.length === 0) return [];
   try {
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });

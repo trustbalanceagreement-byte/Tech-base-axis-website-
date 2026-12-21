@@ -664,10 +664,10 @@ export default async function handler(req: any, res: any) {
         if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
         const payload = parseBody(req);
         const rawList = Array.isArray(payload) ? payload : payload?.categories;
-        const saved = saveProjectCategoriesList(rawList);
-        if (saved.length === 0) {
-          return res.status(400).json({ error: 'At least one valid category name is required.' });
+        if (!Array.isArray(rawList)) {
+          return res.status(400).json({ error: 'Expected categories array.' });
         }
+        const saved = saveProjectCategoriesList(rawList);
         const cloudSynced = await syncProjectCategoriesToSupabase(saved);
         return res.status(200).json({ success: true, categories: saved, cloudSynced });
       }
