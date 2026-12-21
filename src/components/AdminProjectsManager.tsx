@@ -1762,33 +1762,10 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-mono text-neutral-300 mb-1">
-                    Full Architecture Overview (For Deep-Dive Modal)
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={formFullOverview}
-                    onChange={(e) => setFormFullOverview(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-xs font-mono text-white focus:outline-none focus:border-[#e61e2b]"
-                  />
-                </div>
               </div>
 
-              {/* TECH STACK & URLS */}
+              {/* URLS */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-mono text-neutral-300 mb-1">
-                    Tech Stack Tags (Comma-Separated)
-                  </label>
-                  <input
-                    type="text"
-                    value={formTechStack}
-                    onChange={(e) => setFormTechStack(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-xs font-mono text-white focus:outline-none focus:border-[#e61e2b]"
-                  />
-                </div>
-
                 <div>
                   <label className="block text-xs font-mono text-neutral-300 mb-1">
                     Live Demo URL (Optional)

@@ -150,13 +150,13 @@ export const SECTION_SEO_MAP: Record<NavSection, SectionSEOConfig> = {
    * Role: Internal Operations Console (Excluded from Search Indexing)
    */
   admin: {
-    primaryKeyword: 'Admin Console',
+    primaryKeyword: 'TECH BASE AXIS',
     secondaryKeywords: ['TECH BASE AXIS Portal', 'Administrative Control'],
     searchIntent: 'Administrative',
     semanticRole: 'Private System Node: Excluded from public search indexing.',
-    title: 'Admin Console | TECH BASE AXIS',
+    title: 'TECH BASE AXIS',
     description: 'Restricted administrative control center for TECH BASE AXIS.',
-    ogTitle: 'Admin Console | TECH BASE AXIS',
+    ogTitle: 'TECH BASE AXIS',
     ogDescription: 'Restricted administrative control center for TECH BASE AXIS.',
     ogUrl: 'https://www.tbaonline.online/admin',
   },
