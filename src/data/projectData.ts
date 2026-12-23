@@ -185,6 +185,7 @@ export const SAMPLE_PROJECT_TEMPLATES: Project[] = [
 
 import { db, collection, getDocs, getDoc, setDoc, doc, deleteDoc, onSnapshot } from '../lib/firebase';
 import { supabaseAdmin, SUPABASE_STORAGE_BUCKET, HAS_SUPABASE_ADMIN_KEY } from '../lib/supabaseClient';
+import { isLiveSessionBlobUrl } from '../services/backgroundVideoUploads';
 
 export const PROJECTS_STORAGE_KEY = 'tech_base_axis_projects_v5';
 export const PROJECTS_ENV_KEY = 'tech_base_axis_projects_env_v2';
@@ -258,9 +259,20 @@ function normalizeSingleMedia(proj: Project): Project {
   };
 }
 
+function stripDeadBlobMedia(proj: Project): Project {
+  let next = proj;
+  if (next.videoUrl && next.videoUrl.startsWith('blob:') && !isLiveSessionBlobUrl(next.videoUrl)) {
+    next = { ...next, videoUrl: undefined };
+  }
+  if (next.imageUrl && next.imageUrl.startsWith('blob:') && !isLiveSessionBlobUrl(next.imageUrl)) {
+    next = { ...next, imageUrl: undefined };
+  }
+  return next;
+}
+
 /**
- * Preserves local in-flight blob:/data: media URLs when the exact same revision
- * echoes back from Firestore (where blob: and oversized data: URLs are stripped).
+ * Preserves local in-flight blob:/data: media URLs ONLY when they belong to the current
+ * active tab session (never resurrecting dead blob: URLs loaded from stale localStorage).
  */
 function preserveLocalPendingMedia(incoming: Project[], localProjects: Project[]): Project[] {
   if (localProjects.length === 0) return incoming;
@@ -269,20 +281,20 @@ function preserveLocalPendingMedia(incoming: Project[], localProjects: Project[]
     const local = localById.get(proj.id);
     if (!local) return proj;
     const incomingHasMedia = Boolean(
-      (proj.videoUrl && proj.videoUrl.trim().length > 0) ||
-      (proj.imageUrl && proj.imageUrl.trim().length > 0)
+      (proj.videoUrl && proj.videoUrl.trim().length > 0 && !proj.videoUrl.startsWith('blob:')) ||
+      (proj.imageUrl && proj.imageUrl.trim().length > 0 && !proj.imageUrl.startsWith('blob:'))
     );
     if (incomingHasMedia) return proj;
 
     const localHasPendingVideo = Boolean(
-      local.videoUrl && (local.videoUrl.startsWith('blob:') || local.videoUrl.startsWith('data:video/'))
+      local.videoUrl && (isLiveSessionBlobUrl(local.videoUrl) || local.videoUrl.startsWith('data:video/'))
     );
     if (localHasPendingVideo) {
       return { ...proj, videoUrl: local.videoUrl, imageUrl: undefined, mediaType: 'video' };
     }
 
     const localHasPendingImage = Boolean(
-      local.imageUrl && (local.imageUrl.startsWith('blob:') || local.imageUrl.startsWith('data:image/'))
+      local.imageUrl && (isLiveSessionBlobUrl(local.imageUrl) || local.imageUrl.startsWith('data:image/'))
     );
     if (localHasPendingImage) {
       return { ...proj, imageUrl: local.imageUrl, videoUrl: undefined, mediaType: 'image' };
@@ -323,7 +335,7 @@ function readLocalEnvelope(): ProjectsEnvelope | null {
         return {
           v: 2,
           rev: parsed.rev,
-          projects: filterOutDeleted(parsed.projects, deletedIds).map(normalizeSingleMedia),
+          projects: filterOutDeleted(parsed.projects, deletedIds).map(stripDeadBlobMedia).map(normalizeSingleMedia),
           deletedIds,
           explicitlyCleared: Boolean(parsed.explicitlyCleared),
           updatedAt: parsed.updatedAt
@@ -341,7 +353,7 @@ function readLocalEnvelope(): ProjectsEnvelope | null {
         return {
           v: 2,
           rev: explicitlyCleared ? 1 : 0,
-          projects: filterOutDeleted(parsed, localDeleted).map(normalizeSingleMedia),
+          projects: filterOutDeleted(parsed, localDeleted).map(stripDeadBlobMedia).map(normalizeSingleMedia),
           deletedIds: localDeleted,
           explicitlyCleared
         };
@@ -768,11 +780,22 @@ export async function saveProjects(
   }
 
   // 4. SERVER API SYNC (updates local server projects.json + real Supabase Storage bucket)
+  // NEVER persist transient browser-only blob: URLs or data:video/ blobs to the shared server/cloud JSON!
   try {
+    const serverSafeProjects = normalizedProjects.map((proj) => {
+      const safe = { ...proj };
+      if (safe.videoUrl && (safe.videoUrl.startsWith('blob:') || safe.videoUrl.startsWith('data:video/'))) {
+        delete safe.videoUrl;
+      }
+      if (safe.imageUrl && safe.imageUrl.startsWith('blob:')) {
+        delete safe.imageUrl;
+      }
+      return safe;
+    });
     const apiRes = await fetch('/api/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(normalizedProjects)
+      body: JSON.stringify(serverSafeProjects)
     });
     if (apiRes.ok) {
       const json = await apiRes.json().catch(() => null);

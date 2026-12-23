@@ -314,6 +314,71 @@ export async function uploadBufferToSupabase(
 }
 
 /**
+ * Generates a single-use signed upload URL for direct browser -> Supabase Storage uploads.
+ * Bypasses Vercel's 4.5MB serverless body limit and Supabase Storage anon RLS policies
+ * without ever exposing SUPABASE_SERVICE_ROLE_KEY to the browser.
+ */
+export async function createSignedSupabaseUploadUrl(
+  rawFilename: string,
+  rawFolder: string = 'videos',
+  contentType: string = 'application/octet-stream'
+): Promise<{
+  signedUrl: string;
+  token: string;
+  path: string;
+  publicUrl: string;
+  bucket: string;
+  filename: string;
+  contentType: string;
+}> {
+  if (!hasSupabaseServiceKey) {
+    throw new Error('SUPABASE_SERVICE_ROLE_KEY is not configured on the server.');
+  }
+
+  const safeFolder = String(rawFolder || 'videos').replace(/[^a-zA-Z0-9_-]/g, '') || 'videos';
+  const baseName = String(rawFilename || `upload_${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_') || `upload_${Date.now()}`;
+  const uniqueName = /^\d{10,}_/.test(baseName) ? baseName : `${Date.now()}_${baseName}`;
+  const filePath = `${safeFolder}/${uniqueName}`;
+
+  let bucketName = await resolveActiveBucket();
+  let { data, error } = await supabaseServerClient.storage
+    .from(bucketName)
+    .createSignedUploadUrl(filePath, { upsert: true });
+
+  if (error && /bucket not found/i.test(String(error.message || ''))) {
+    bucketName = await resolveActiveBucket(true);
+    const retry = await supabaseServerClient.storage
+      .from(bucketName)
+      .createSignedUploadUrl(filePath, { upsert: true });
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error || !data?.signedUrl || !data?.token) {
+    lastBucketError = error?.message || 'Failed to create signed upload URL';
+    throw new Error(`Supabase signed upload error: ${lastBucketError}`);
+  }
+
+  const { data: pubData } = supabaseAnonClient.storage
+    .from(bucketName)
+    .getPublicUrl(data.path || filePath);
+
+  if (!pubData?.publicUrl) {
+    throw new Error('Failed to generate public CDN URL from Supabase.');
+  }
+
+  return {
+    signedUrl: data.signedUrl,
+    token: data.token,
+    path: data.path || filePath,
+    publicUrl: pubData.publicUrl,
+    bucket: bucketName,
+    filename: uniqueName,
+    contentType
+  };
+}
+
+/**
  * Persists the entire projects JSON to Supabase Storage Bucket ('Tech Base Axis Storege')
  * Guarantees that even across container restarts or multiple deployments, published projects are NEVER lost!
  */

@@ -15,6 +15,7 @@ import {
   subscribeToPublicProjects 
 } from './data/projectData';
 import { auth, onAuthStateChanged } from './lib/firebase';
+import { configureBackgroundUploadHandlers } from './services/backgroundVideoUploads';
 import { 
   saveInquiryToCloud, 
   updateInquiryInCloud, 
@@ -124,6 +125,40 @@ function AppShell() {
       }
     });
     return () => unsubscribe();
+  }, []);
+
+  // Keep background video uploads bound to App state so leaving Admin tab never drops a Supabase upload
+  useEffect(() => {
+    configureBackgroundUploadHandlers({
+      onComplete: (projectId, cloudResult, fileName) => {
+        const current = projectsRef.current;
+        if (!current.some((proj) => proj.id === projectId)) return;
+        const next = current.map((proj) =>
+          proj.id === projectId
+            ? {
+                ...proj,
+                videoUrl: cloudResult.url,
+                imageUrl: undefined,
+                mediaType: 'video' as const,
+                mediaSource: 'uploaded_video' as const,
+                storagePath: cloudResult.storagePath || proj.storagePath,
+                mimeType: cloudResult.mimeType || proj.mimeType,
+                fileSizeBytes: cloudResult.fileSizeBytes || proj.fileSizeBytes,
+                fileName: fileName || proj.fileName,
+                updatedAt: new Date().toISOString()
+              }
+            : proj
+        );
+        projectsRef.current = next;
+        setProjects(next);
+        saveProjects(next);
+      },
+      onError: (_projectId, errorMessage) => {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('tba_projects_sync_warning', { detail: errorMessage }));
+        }
+      }
+    });
   }, []);
 
   // Real-time synchronization of public packages & custom pricing from Cloud/Server for all live visitors

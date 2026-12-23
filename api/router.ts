@@ -42,6 +42,7 @@ import {
 } from '../server/inquiryHelper.js';
 import { resolveInstagramMedia } from '../server/instagramMediaHelper.js';
 import {
+  createSignedSupabaseUploadUrl,
   getPackagesEnvelopeFromSupabase,
   getPackagesFromSupabase,
   getProjectCategoriesFromSupabase,
@@ -689,6 +690,20 @@ export default async function handler(req: any, res: any) {
       if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
       const status = await getSupabaseStorageStatus();
       return res.status(200).json(status);
+    }
+
+    if (subpath === '/supabase/signed-upload-url') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const body = parseBody(req);
+      const filename = String(body?.filename || `upload_${Date.now()}`);
+      const folder = String(body?.folder || 'videos');
+      const contentType = String(body?.contentType || 'application/octet-stream');
+      try {
+        const result = await createSignedSupabaseUploadUrl(filename, folder, contentType);
+        return res.status(200).json({ success: true, ...result });
+      } catch (signedErr: any) {
+        return res.status(500).json({ error: signedErr?.message || 'Failed to create signed upload URL' });
+      }
     }
 
     if (subpath === '/projects') {

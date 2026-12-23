@@ -39,7 +39,8 @@ import {
 } from "./server/razorpayHelper.ts";
 import { resolveInstagramMedia } from "./server/instagramMediaHelper.ts";
 import { 
-  handleSupabaseUploadStream, 
+  handleSupabaseUploadStream,
+  createSignedSupabaseUploadUrl, 
   syncProjectsToSupabase, 
   getProjectsFromSupabase,
   syncProjectCategoriesToSupabase,
@@ -330,29 +331,29 @@ app.post("/api/project-categories", async (req, res) => {
 // GET /api/projects - Shared public projects list for all live visitors
 app.get("/api/projects", async (_req, res) => {
   try {
-    if (fs.existsSync(projectsFilePath)) {
-      const raw = fs.readFileSync(projectsFilePath, "utf8");
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        res.setHeader("Cache-Control", "no-store");
-        return res.status(200).json(parsed);
-      }
-    }
-
-    // Only fall back to Supabase if local file does not exist yet
+    res.setHeader("Cache-Control", "no-store");
+    // Always prefer the real Supabase Storage bucket so dev & production stay 100% synced
     const supaProjects = await getProjectsFromSupabase();
     if (Array.isArray(supaProjects)) {
       try {
         fs.writeFileSync(projectsFilePath, JSON.stringify(supaProjects, null, 2), "utf8");
       } catch (_) {}
-      res.setHeader("Cache-Control", "no-store");
       return res.status(200).json(supaProjects);
     }
 
-    return res.status(200).json([]);
+    // Fallback to local cache only when Supabase is unreachable
+    if (fs.existsSync(projectsFilePath)) {
+      const raw = fs.readFileSync(projectsFilePath, "utf8");
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return res.status(200).json(parsed);
+      }
+    }
+
+    return res.status(503).json({ error: "Cloud storage unavailable", cloudSynced: false });
   } catch (err: any) {
     console.error("Error reading projects:", err);
-    res.status(200).json([]);
+    res.status(503).json({ error: err?.message || "Cloud storage unavailable", cloudSynced: false });
   }
 });
 
@@ -449,6 +450,19 @@ app.post("/api/packages", (req, res) => {
 
 // POST /api/supabase/upload - Direct stream upload to Supabase Storage Bucket ('Tech Base Axis Storege')
 app.post("/api/supabase/upload", handleSupabaseUploadStream);
+
+// POST /api/supabase/signed-upload-url - Generates single-use signed upload URL for direct browser -> Supabase upload
+app.post("/api/supabase/signed-upload-url", async (req, res) => {
+  try {
+    const filename = String(req.body?.filename || `upload_${Date.now()}`);
+    const folder = String(req.body?.folder || "videos");
+    const contentType = String(req.body?.contentType || "application/octet-stream");
+    const result = await createSignedSupabaseUploadUrl(filename, folder, contentType);
+    return res.status(200).json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to create signed upload URL" });
+  }
+});
 
 // POST /api/upload-raw or /api/upload/raw - Ultra-fast raw binary stream upload for instant photo/video saving
 app.post(["/api/upload-raw", "/api/upload/raw"], (req, res) => {

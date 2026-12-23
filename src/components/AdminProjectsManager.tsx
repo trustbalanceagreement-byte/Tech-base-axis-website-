@@ -10,6 +10,13 @@ import {
   checkFirestoreHealth
 } from '../services/mediaStorageService';
 import {
+  ActiveVideoUploadStatus,
+  VideoUploadSession,
+  startBackgroundVideoUpload,
+  bindVideoUploadToProject,
+  subscribeBackgroundVideoUploads
+} from '../services/backgroundVideoUploads';
+import {
   FolderGit2,
   Plus,
   Edit3,
@@ -118,6 +125,13 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
   const pendingVideoFileRef = useRef<File | null>(null);
   const pendingImageFileRef = useRef<File | null>(null);
   const activeUploadPromiseRef = useRef<Promise<any> | null>(null);
+  const liveModalUploadRef = useRef<VideoUploadSession | null>(null);
+  const [bgUploadMap, setBgUploadMap] = useState<Record<string, ActiveVideoUploadStatus>>({});
+
+  // Subscribe to module-level background video uploads so switching tabs never resets progress
+  useEffect(() => {
+    return subscribeBackgroundVideoUploads(setBgUploadMap);
+  }, []);
 
   // Cloud Diagnostics State
   const [cloudHealth, setCloudHealth] = useState<{ online: boolean; message: string } | null>(null);
@@ -309,6 +323,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     pendingVideoFileRef.current = null;
     pendingImageFileRef.current = null;
     activeUploadPromiseRef.current = null;
+    liveModalUploadRef.current = null;
     setFormHighlights([
       'Enterprise-grade fault tolerance and automated failover mechanics',
       'Sub-50ms query latency backed by distributed caching layers',
@@ -409,6 +424,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     }
 
     setMediaUploadError(null);
+    setUploadState('running');
     setSelectedFileName(file.name);
     setSelectedFileSize(formatFileSize(file.size));
     pendingImageFileRef.current = file;
@@ -431,6 +447,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
         setFormFileSizeBytes(result.fileSizeBytes);
         setFormFileName(file.name);
         setMediaUploadError(null);
+        setUploadState('success');
       }
       return result;
     }).catch(async (err) => {
@@ -443,6 +460,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
           setFormMimeType('image/jpeg');
           setFormFileName(file.name);
           setMediaUploadError(null);
+          setUploadState('success');
           return {
             url: compactDataUrl,
             provider: 'firebase' as const,
@@ -455,6 +473,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
       } catch (compressErr) {
         console.warn('Image compression fallback note:', compressErr);
       }
+      setUploadState('error');
       setMediaUploadError('Photo could not be uploaded to cloud storage. Please try a smaller image or paste an image URL.');
       return null;
     });
@@ -467,7 +486,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     if (file) uploadImageFile(file);
   };
 
-  // Video File Picker (Direct video upload without loading bar or percentage)
+  // Video File Picker (Instant local preview + fast direct-to-Supabase background upload)
   const uploadVideoFile = async (file: File) => {
     // Validate video format & size (up to 500MB)
     const validation = validateVideoFile(file, 500);
@@ -478,39 +497,50 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     }
 
     setMediaUploadError(null);
+    setUploadState('running');
+    setUploadPercent(0);
     setSelectedFileName(file.name);
     setSelectedFileSize(formatFileSize(file.size));
     pendingVideoFileRef.current = file;
 
-    // Instant local preview
+    // Instant local preview (0ms wait — user can publish immediately!)
     const localPreviewUrl = URL.createObjectURL(file);
     setFormVideoUrl(localPreviewUrl);
     setFormImageUrl('');
 
-    // Background cloud upload
-    const uploadPromise = uploadMediaToCloud(file, {
-      folder: 'videos',
-      projectId: formId || 'proj-media'
-    }).then((result) => {
-      if (result && result.url && !result.url.startsWith('blob:')) {
-        setFormVideoUrl(result.url);
-        setFormMediaSource('uploaded_video');
-        setFormStoragePath(result.storagePath);
-        setFormMimeType(result.mimeType);
-        setFormFileSizeBytes(result.fileSizeBytes);
-        setFormFileName(file.name);
-        setMediaUploadError(null);
+    // Fast direct-to-Supabase signed PUT upload in background (survives modal close & tab switches!)
+    let createdSession: VideoUploadSession | null = null;
+    createdSession = startBackgroundVideoUpload(
+      file,
+      localPreviewUrl,
+      formId || 'proj-media',
+      (percent) => {
+        if (liveModalUploadRef.current === createdSession) {
+          setUploadPercent(percent);
+        }
+      },
+      (result) => {
+        if (liveModalUploadRef.current === createdSession) {
+          setFormVideoUrl(result.url);
+          setFormMediaSource('uploaded_video');
+          setFormStoragePath(result.storagePath);
+          setFormMimeType(result.mimeType);
+          setFormFileSizeBytes(result.fileSizeBytes);
+          setFormFileName(file.name);
+          setMediaUploadError(null);
+          setUploadState('success');
+        }
+      },
+      (rawMsg) => {
+        if (liveModalUploadRef.current === createdSession) {
+          setUploadState('error');
+          setMediaUploadError(`Video upload failed: ${rawMsg}`);
+        }
       }
-      return result;
-    }).catch((err) => {
-      console.warn('Background video upload note:', err);
-      setMediaUploadError(
-        'Cloud storage upload failed for this video file. Please paste a direct video/embed URL or configure Supabase/Firebase Storage permissions.'
-      );
-      return null;
-    });
+    );
 
-    activeUploadPromiseRef.current = uploadPromise;
+    liveModalUploadRef.current = createdSession;
+    activeUploadPromiseRef.current = createdSession.promise;
   };
 
   const handleVideoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -526,15 +556,80 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
       return;
     }
 
-    // Capture file references and IDs before resetting form
+    // Capture file references, session, and IDs before resetting form
     const videoFileToUpload = pendingVideoFileRef.current;
     const imageFileToUpload = pendingImageFileRef.current;
+    const videoSession = liveModalUploadRef.current;
     const inFlightUploadPromise = activeUploadPromiseRef.current;
     const targetProjectId = formId || editingProject?.id || `proj-${Date.now()}`;
     const isNew = isCreatingNew;
 
     let finalVideoUrl = formVideoUrl;
     let finalImageUrl = formImageUrl;
+    let finalStoragePath = formStoragePath;
+    let finalMimeType = formMimeType;
+    let finalFileSizeBytes = formFileSizeBytes;
+    let finalFileName = formFileName || videoFileToUpload?.name || undefined;
+
+    // If a video upload already finished before Publish, grab the permanent Supabase URL right away.
+    // If it's STILL uploading in background, DO NOT block the modal — publish instantly and auto-sync when done!
+    let pendingBgVideoSession: typeof videoSession = null;
+    if (finalVideoUrl.startsWith('blob:')) {
+      if (videoSession?.result?.url && !videoSession.result.url.startsWith('blob:')) {
+        finalVideoUrl = videoSession.result.url;
+        finalImageUrl = '';
+        finalStoragePath = videoSession.result.storagePath || finalStoragePath;
+        finalMimeType = videoSession.result.mimeType || finalMimeType;
+        finalFileSizeBytes = videoSession.result.fileSizeBytes || finalFileSizeBytes;
+        finalFileName = videoSession.file?.name || finalFileName;
+      } else if (videoSession) {
+        pendingBgVideoSession = videoSession;
+      }
+    }
+
+    // For photos (small files), wait briefly or fall back to compressed data URL
+    if (finalImageUrl.startsWith('blob:')) {
+      setIsPublishing(true);
+      try {
+        let cloudRes: any = null;
+        if (inFlightUploadPromise) {
+          try {
+            cloudRes = await inFlightUploadPromise;
+          } catch (_) {}
+        }
+        if ((!cloudRes || !cloudRes.url || cloudRes.url.startsWith('blob:')) && imageFileToUpload) {
+          try {
+            cloudRes = await uploadMediaToCloud(imageFileToUpload, { folder: 'images', projectId: targetProjectId });
+          } catch (_) {}
+        }
+        if (cloudRes && cloudRes.url && !cloudRes.url.startsWith('blob:')) {
+          finalImageUrl = cloudRes.url;
+          finalStoragePath = cloudRes.storagePath || finalStoragePath;
+          finalMimeType = cloudRes.mimeType || finalMimeType;
+          finalFileSizeBytes = cloudRes.fileSizeBytes || finalFileSizeBytes;
+        } else if (imageFileToUpload) {
+          try {
+            finalImageUrl = await compressImageToDataUrl(imageFileToUpload);
+            finalMimeType = 'image/jpeg';
+          } catch (_) {
+            setIsPublishing(false);
+            setUploadState('error');
+            const errMsg = 'Photo upload failed. Please try a smaller image or paste an image URL.';
+            setMediaUploadError(errMsg);
+            showToast(errMsg);
+            return;
+          }
+        } else {
+          setIsPublishing(false);
+          const errMsg = 'Photo upload was incomplete. Please select the image again.';
+          setMediaUploadError(errMsg);
+          showToast(errMsg);
+          return;
+        }
+      } finally {
+        setIsPublishing(false);
+      }
+    }
 
     const parsedTech = formTechStack
       .split(',')
@@ -552,7 +647,7 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
     } else if (
       finalVideoUrl &&
       (formMediaSource === 'uploaded_video' ||
-        formStoragePath ||
+        finalStoragePath ||
         finalVideoUrl.startsWith('/uploads') ||
         finalVideoUrl.includes('supabase.co'))
     ) {
@@ -592,118 +687,38 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
       videoUrl: finalVideoUrl.trim() || undefined,
       mediaType: detectedMediaType,
       mediaSource: detectedMediaSource,
-      storagePath: formStoragePath || undefined,
-      mimeType: formMimeType || undefined,
-      fileSizeBytes: formFileSizeBytes || undefined,
-      fileName: formFileName || videoFileToUpload?.name || undefined,
+      storagePath: finalStoragePath || undefined,
+      mimeType: finalMimeType || undefined,
+      fileSizeBytes: finalFileSizeBytes || undefined,
+      fileName: finalFileName,
       createdAt: editingProject?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
 
-    // 1. INSTANT ZERO-DELAY PUBLISH (0ms):
-    // Save to app state and close modal instantly so the admin NEVER waits on video upload
     if (isNew) {
       onCreateProject(updatedProject);
-      showToast(`New project "${updatedProject.title}" published! Live on website.`);
+      showToast(
+        pendingBgVideoSession
+          ? `Project "${updatedProject.title}" published! Syncing video in background...`
+          : `New project "${updatedProject.title}" published! Live on website.`
+      );
     } else {
       onUpdateProject(updatedProject);
-      showToast(`Project "${updatedProject.title}" updated! Live on website.`);
+      showToast(
+        pendingBgVideoSession
+          ? `Project "${updatedProject.title}" updated! Syncing video in background...`
+          : `Project "${updatedProject.title}" updated! Live on website.`
+      );
     }
 
-    // Modal closes immediately
+    // Bind in-flight video upload globally so even if the admin switches to Projects right away,
+    // App.tsx saves the permanent Supabase CDN URL to Tech Base Axis Storege the moment it finishes.
+    if (pendingBgVideoSession) {
+      bindVideoUploadToProject(targetProjectId, pendingBgVideoSession);
+    }
+
     resetFormState();
     setIsModalOpen(false);
-
-    // 2. NON-BLOCKING BACKGROUND SYNC:
-    // If media is still uploading or has a pending file, finish syncing it to cloud storage
-    // and update the project with the permanent URL (or notify clearly if cloud storage rejects it).
-    if (finalVideoUrl.startsWith('blob:') && (videoFileToUpload || inFlightUploadPromise)) {
-      (async () => {
-        try {
-          let cloudRes: any = null;
-          if (inFlightUploadPromise) {
-            try {
-              cloudRes = await inFlightUploadPromise;
-            } catch (_) {}
-          }
-          if ((!cloudRes || !cloudRes.url || cloudRes.url.startsWith('blob:')) && videoFileToUpload) {
-            try {
-              cloudRes = await uploadMediaToCloud(videoFileToUpload, { folder: 'videos', projectId: targetProjectId });
-            } catch (_) {}
-          }
-
-          if (cloudRes && cloudRes.url && !cloudRes.url.startsWith('blob:')) {
-            const upgradedProject: Project = {
-              ...updatedProject,
-              videoUrl: cloudRes.url,
-              imageUrl: undefined,
-              mediaType: 'video',
-              mediaSource: 'uploaded_video',
-              storagePath: cloudRes.storagePath || updatedProject.storagePath,
-              mimeType: cloudRes.mimeType || updatedProject.mimeType,
-              fileSizeBytes: cloudRes.fileSizeBytes || updatedProject.fileSizeBytes,
-              fileName: videoFileToUpload?.name || updatedProject.fileName,
-              updatedAt: new Date().toISOString()
-            };
-            onUpdateProject(upgradedProject);
-            showToast(`Video synced to cloud for "${updatedProject.title}".`);
-          } else {
-            showToast(`Warning: Video for "${updatedProject.title}" could not be saved to cloud storage. Use the URL tab or check storage permissions.`);
-          }
-        } catch (syncErr) {
-          console.warn('Background project video upload sync note:', syncErr);
-          showToast(`Warning: Video upload failed for "${updatedProject.title}".`);
-        }
-      })();
-    }
-
-    if (finalImageUrl.startsWith('blob:') && (imageFileToUpload || inFlightUploadPromise)) {
-      (async () => {
-        try {
-          let cloudRes: any = null;
-          if (inFlightUploadPromise) {
-            try {
-              cloudRes = await inFlightUploadPromise;
-            } catch (_) {}
-          }
-          if ((!cloudRes || !cloudRes.url || cloudRes.url.startsWith('blob:')) && imageFileToUpload) {
-            try {
-              cloudRes = await uploadMediaToCloud(imageFileToUpload, { folder: 'images', projectId: targetProjectId });
-            } catch (_) {}
-          }
-
-          let finalPersistedImageUrl =
-            cloudRes && cloudRes.url && !cloudRes.url.startsWith('blob:') ? cloudRes.url : '';
-
-          if (!finalPersistedImageUrl && imageFileToUpload) {
-            try {
-              finalPersistedImageUrl = await compressImageToDataUrl(imageFileToUpload);
-            } catch (compressErr) {
-              console.warn('Background photo compression fallback note:', compressErr);
-            }
-          }
-
-          if (finalPersistedImageUrl) {
-            const upgradedProject: Project = {
-              ...updatedProject,
-              imageUrl: finalPersistedImageUrl,
-              videoUrl: undefined,
-              mediaType: 'image',
-              mediaSource: 'uploaded_photo',
-              storagePath: cloudRes?.storagePath || updatedProject.storagePath,
-              updatedAt: new Date().toISOString()
-            };
-            onUpdateProject(upgradedProject);
-            showToast(`Photo saved permanently for "${updatedProject.title}".`);
-          } else {
-            showToast(`Warning: Photo for "${updatedProject.title}" could not be saved to cloud storage. Try a smaller image or paste an image URL.`);
-          }
-        } catch (syncErr) {
-          console.warn('Background project photo upload sync note:', syncErr);
-          showToast(`Warning: Photo upload failed for "${updatedProject.title}".`);
-        }
-      })();
-    }
   };
 
   const handleDelete = (proj: Project) => {
@@ -953,13 +968,38 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
 
               {/* Media Preview in Card */}
               {(proj.imageUrl || proj.videoUrl) ? (
-                <div className="mb-4 rounded-xl overflow-hidden border border-neutral-800">
-                  <ProjectMediaPlayer
-                    imageUrl={proj.imageUrl}
-                    videoUrl={proj.videoUrl}
-                    title={proj.title}
-                    compact={true}
-                  />
+                <div className="mb-4 space-y-2">
+                  <div className="rounded-xl overflow-hidden border border-neutral-800">
+                    <ProjectMediaPlayer
+                      imageUrl={proj.imageUrl}
+                      videoUrl={proj.videoUrl}
+                      title={proj.title}
+                      compact={true}
+                    />
+                  </div>
+                  {bgUploadMap[proj.id] && (
+                    <div
+                      className={`px-3 py-1.5 rounded-lg text-[10px] font-mono flex items-center justify-between gap-2 border ${
+                        bgUploadMap[proj.id].state === 'error'
+                          ? 'bg-rose-950/60 border-rose-500/40 text-rose-300'
+                          : 'bg-neutral-900 border-neutral-800 text-neutral-300'
+                      }`}
+                    >
+                      {bgUploadMap[proj.id].state === 'error' ? (
+                        <span className="truncate">{bgUploadMap[proj.id].error}</span>
+                      ) : (
+                        <>
+                          <span className="flex items-center gap-1.5 shrink-0">
+                            <Loader2 className="w-3 h-3 text-[#e61e2b] animate-spin" />
+                            <span>Syncing video to cloud...</span>
+                          </span>
+                          <span className="text-neutral-400 font-semibold shrink-0">
+                            {bgUploadMap[proj.id].percent}%
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="mb-4 p-6 rounded-xl bg-neutral-900/60 border border-dashed border-neutral-800 text-center text-xs font-mono text-neutral-500 flex flex-col items-center gap-2">
@@ -1174,21 +1214,20 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                         </div>
                       </div>
 
-                      {/* Selected Video File Details - CLEAN: NO progress bar, NO percentage, NO uploading text */}
-                      {(selectedFileName || formVideoUrl) && mediaTab === 'video' && (
-                        <div className="p-3.5 rounded-xl bg-neutral-900 border border-neutral-800 flex items-center justify-between text-xs font-mono animate-in fade-in">
-                          <div className="flex items-center gap-2 truncate max-w-[280px] sm:max-w-[420px]">
-                            <FileVideo className="w-4 h-4 text-red-400 shrink-0" />
-                            <span className="font-semibold text-white truncate">{selectedFileName || 'Video file'}</span>
-                            {selectedFileSize && (
-                              <span className="text-neutral-400 text-[11px] shrink-0">({selectedFileSize})</span>
-                            )}
-                          </div>
+                    </div>
 
+                    {/* Video Player Live Preview */}
+                    {formVideoUrl && (
+                      <div className="mt-4 pt-3 border-t border-neutral-800">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <div className="text-xs font-mono text-neutral-400 flex items-center gap-1.5">
+                            <Play className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>Live Media Player Preview:</span>
+                          </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className="px-2.5 py-1 rounded-md text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-500/40 flex items-center gap-1 font-semibold">
-                              <Check className="w-3 h-3 text-emerald-400" />
-                              <span>Video Ready</span>
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-950 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 font-semibold">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Live Video Ready for Portfolio</span>
                             </span>
                             <button
                               type="button"
@@ -1196,7 +1235,11 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                                 setFormVideoUrl('');
                                 setSelectedFileName('');
                                 setSelectedFileSize('');
+                                setUploadState('idle');
+                                setUploadPercent(0);
+                                setMediaUploadError(null);
                                 pendingVideoFileRef.current = null;
+                                liveModalUploadRef.current = null;
                                 if (videoFileInputRef.current) videoFileInputRef.current.value = '';
                               }}
                               className="px-2 py-0.5 rounded text-[10px] font-mono bg-neutral-800 text-neutral-400 hover:text-white border border-neutral-700 cursor-pointer"
@@ -1204,22 +1247,6 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                               Remove
                             </button>
                           </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Video Player Live Preview */}
-                    {formVideoUrl && (
-                      <div className="mt-4 pt-3 border-t border-neutral-800">
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="text-xs font-mono text-neutral-400 flex items-center gap-1.5">
-                            <Play className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>Live Media Player Preview:</span>
-                          </div>
-                          <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-950 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 font-semibold">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>Live Video Ready for Portfolio</span>
-                          </span>
                         </div>
                         <div className="rounded-xl overflow-hidden border border-neutral-800 bg-black">
                           <ProjectMediaPlayer

@@ -8,6 +8,10 @@ import {
   subscribeProjectCategories,
   mergeCategoriesWithProjects
 } from '../data/projectCategories';
+import {
+  ActiveVideoUploadStatus,
+  subscribeBackgroundVideoUploads
+} from '../services/backgroundVideoUploads';
 import { 
   Search, 
   Layers, 
@@ -45,6 +49,7 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [projectCategories, setProjectCategories] = useState<string[]>(() => loadSavedProjectCategories());
+  const [bgUploadMap, setBgUploadMap] = useState<Record<string, ActiveVideoUploadStatus>>({});
 
   useEffect(() => {
     return subscribeProjectCategories((list) => {
@@ -52,6 +57,10 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
         setProjectCategories(list);
       }
     });
+  }, []);
+
+  useEffect(() => {
+    return subscribeBackgroundVideoUploads(setBgUploadMap);
   }, []);
 
   const REMOVED_DEFAULT_CATEGORIES = React.useMemo(
@@ -189,13 +198,21 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
 
                   {/* Media Preview: Image or Video / Instagram Reel */}
                   {(project.imageUrl || project.videoUrl) && (
-                    <div className="mb-4 rounded-xl overflow-hidden border border-neutral-800/80">
-                      <ProjectMediaPlayer
-                        imageUrl={project.imageUrl}
-                        videoUrl={project.videoUrl}
-                        title={project.title}
-                        compact={true}
-                      />
+                    <div className="mb-4 space-y-2">
+                      <div className="rounded-xl overflow-hidden border border-neutral-800/80">
+                        <ProjectMediaPlayer
+                          imageUrl={project.imageUrl}
+                          videoUrl={project.videoUrl}
+                          title={project.title}
+                          compact={true}
+                        />
+                      </div>
+                      {bgUploadMap[project.id]?.state === 'running' && (
+                        <div className="px-3 py-1 rounded-lg text-[10px] font-mono bg-neutral-900 border border-neutral-800 text-neutral-300 flex items-center justify-between gap-2">
+                          <span>Syncing video to cloud...</span>
+                          <span className="font-semibold text-[#e61e2b]">{bgUploadMap[project.id].percent}%</span>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -210,18 +227,6 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
                     {project.description}
                   </p>
 
-                  {/* Metrics Strip: Compact & wrap-safe on mobile */}
-                  <div className="grid grid-cols-3 gap-1.5 sm:gap-2 p-2.5 sm:p-3.5 rounded-xl bg-neutral-900/90 border border-neutral-800 mb-4 sm:mb-6">
-                    {project.metrics.map((m, idx) => (
-                      <div key={idx} className="text-center px-1">
-                        <div className="text-xs sm:text-sm font-bold font-mono text-white tracking-tight truncate">
-                          {m.value}
-                        </div>
-                        <div className="text-[9px] sm:text-[10px] text-neutral-400 font-mono mt-0.5 truncate">{m.label}</div>
-                      </div>
-                    ))}
-                  </div>
-
                   {/* Architecture Highlight Bullets */}
                   <div className="space-y-1.5 sm:space-y-2 mb-4 sm:mb-6">
                     {project.architectureHighlights.slice(0, 2).map((item, idx) => (
@@ -229,18 +234,6 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
                         <CheckCircle2 className="w-3.5 h-3.5 text-[#e61e2b] shrink-0 mt-0.5" />
                         <span className="line-clamp-2">{item}</span>
                       </div>
-                    ))}
-                  </div>
-
-                  {/* Tech Stack Chips */}
-                  <div className="flex flex-wrap gap-1.5 mb-4 sm:mb-6">
-                    {project.techStack.map((tech, idx) => (
-                      <span
-                        key={idx}
-                        className="px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-mono bg-neutral-950 text-neutral-300 border border-neutral-800"
-                      >
-                        {tech}
-                      </span>
                     ))}
                   </div>
                 </div>

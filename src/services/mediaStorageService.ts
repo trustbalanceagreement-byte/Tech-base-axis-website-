@@ -151,13 +151,27 @@ export async function uploadMediaToCloud(
   const filename = `${Date.now()}_${sanitizedName}`;
   const storagePath = `projects/${projectId}/media/${filename}`;
 
-  // 1. PRIMARY: Instant upload to Supabase Storage Bucket ('Tech Base Axis Storege')
-  // Generates global public CDN URL for instant playback and permanent worldwide availability
+  let supabaseErrorMsg = '';
+  // 1. PRIMARY: Direct browser -> Supabase Storage Bucket ('Tech Base Axis Storege') via Signed Upload URL.
+  // Bypasses Vercel's 4.5MB request body limit completely with live progress.
   try {
     const supaResult = await uploadFileToSupabase(file, {
       folder,
       filename,
-      projectId
+      projectId,
+      onProgress: options.onProgress
+        ? (percent) => {
+            const bytesTransferred = Math.round((percent / 100) * file.size);
+            options.onProgress!({
+              percent,
+              bytesTransferred,
+              totalBytes: file.size,
+              formattedTransferred: formatFileSize(bytesTransferred),
+              formattedTotal: formatFileSize(file.size),
+              state: percent >= 100 ? 'success' : 'running'
+            });
+          }
+        : undefined
     });
 
     if (supaResult && supaResult.url) {
@@ -170,8 +184,15 @@ export async function uploadMediaToCloud(
         fileSizeBytes: file.size
       };
     }
-  } catch (supaErr) {
-    console.warn('[Supabase Storage Upload] Notice, attempting Firebase Storage:', supaErr);
+  } catch (supaErr: any) {
+    supabaseErrorMsg = supaErr?.message || String(supaErr);
+    console.warn('[Supabase Storage Upload] Notice:', supabaseErrorMsg);
+    if (
+      file.size > 4 * 1024 * 1024 ||
+      /exceeded the maximum allowed size|payload too large|entity too large|mime type.*not supported|file size|quota/i.test(supabaseErrorMsg)
+    ) {
+      throw new Error(supabaseErrorMsg);
+    }
   }
 
   // 2. SECONDARY: Direct upload to Firebase Storage (when bucket is provisioned & rules allow)
@@ -246,7 +267,15 @@ export async function uploadMediaToCloud(
     console.warn('[Firebase Storage Upload] Notice, attempting stream fallback:', fbErr);
   }
 
-  // 2. SECONDARY: Fast stream upload to local/server storage
+  // Vercel serverless proxy routes cap request bodies at 4.5MB and base64-encoding large videos freezes mobile browsers.
+  if (file.size > 4 * 1024 * 1024) {
+    throw new Error(
+      supabaseErrorMsg ||
+        'Direct cloud upload failed for this large video file. Please verify your internet connection and Supabase Storage bucket size limit (50 MB on Free plan).'
+    );
+  }
+
+  // 3. SECONDARY (<= 4MB only): Fast stream upload to local/server storage
   try {
     const rawResult = await new Promise<UploadResult>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
@@ -283,7 +312,7 @@ export async function uploadMediaToCloud(
   } catch (primaryErr) {
     console.warn('[Direct Stream Upload] Fast stream notice:', primaryErr);
 
-    // 2. FALLBACK: Try /api/upload/raw route
+    // 4. FALLBACK: Try /api/upload/raw route
     try {
       const fallbackResult = await new Promise<UploadResult>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -390,7 +419,8 @@ export async function uploadMediaToCloud(
     }
 
     throw new Error(
-      `Media upload failed: Cloud storage (Supabase/Firebase) rejected the upload and the server upload endpoint is unavailable.`
+      supabaseErrorMsg ||
+        `Media upload failed: Cloud storage (Supabase/Firebase) rejected the upload and the server upload endpoint is unavailable.`
     );
   }
 }
