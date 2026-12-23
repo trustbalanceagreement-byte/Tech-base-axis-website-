@@ -104,11 +104,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                         {item.badge}
                       </span>
                     )}
-                    {item.id === 'admin' && (
-                      <span className="text-[10px] uppercase font-mono px-1 py-0.2 rounded bg-neutral-800 text-neutral-400 border border-neutral-700">
-                        Portal
-                      </span>
-                    )}
                   </span>
                 </button>
               );
