@@ -219,16 +219,22 @@ export function useSectionSEO(activeSection: NavSection) {
     setOrUpdateMeta('property', 'og:description', config.ogDescription);
     setOrUpdateMeta('property', 'og:url', config.ogUrl);
     setOrUpdateMeta('property', 'og:site_name', 'TECH BASE AXIS');
-    setOrUpdateMeta('property', 'og:image', 'https://www.tbaonline.online/bikram-ghosh.jpg');
-    setOrUpdateMeta('property', 'og:image:alt', 'Bikram Ghosh, founder of TECH BASE AXIS');
+    const previewImageUrl = 'https://www.tbaonline.online/assets/aistudio/preview_c70d50bf.webp';
+    const previewImageAlt = 'TECH BASE AXIS (TBA) — Web Development Company in Kolkata';
+    setOrUpdateMeta('property', 'og:image', previewImageUrl);
+    setOrUpdateMeta('property', 'og:image:secure_url', previewImageUrl);
+    setOrUpdateMeta('property', 'og:image:type', 'image/webp');
+    setOrUpdateMeta('property', 'og:image:width', '1200');
+    setOrUpdateMeta('property', 'og:image:height', '630');
+    setOrUpdateMeta('property', 'og:image:alt', previewImageAlt);
 
     // Update Twitter card & thumbnail metadata
-    setOrUpdateMeta('name', 'thumbnail', 'https://www.tbaonline.online/bikram-ghosh.jpg');
+    setOrUpdateMeta('name', 'thumbnail', previewImageUrl);
     setOrUpdateMeta('name', 'twitter:title', config.ogTitle);
     setOrUpdateMeta('name', 'twitter:description', config.ogDescription);
     setOrUpdateMeta('name', 'twitter:url', config.ogUrl);
-    setOrUpdateMeta('name', 'twitter:image', 'https://www.tbaonline.online/bikram-ghosh.jpg');
-    setOrUpdateMeta('name', 'twitter:image:alt', 'Bikram Ghosh, founder of TECH BASE AXIS');
+    setOrUpdateMeta('name', 'twitter:image', previewImageUrl);
+    setOrUpdateMeta('name', 'twitter:image:alt', previewImageAlt);
 
     // Update canonical link
     let canonical = document.querySelector('link[rel="canonical"]');
