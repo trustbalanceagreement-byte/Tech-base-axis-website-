@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Project, NavSection, MediaSourceType } from '../types';
-import { ProjectMediaPlayer, extractInstagramId, extractYouTubeId, extractVimeoId, parseMediaUrl } from './ProjectMediaPlayer';
+import { ProjectMediaPlayer, extractInstagramId, extractYouTubeId, extractVimeoId, parseMediaUrl, isUploadedDirectVideoUrl } from './ProjectMediaPlayer';
 import { 
   uploadMediaToCloud,
   compressImageToDataUrl,
@@ -973,19 +973,21 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
               </div>
 
               {/* Media Preview in Card */}
-              {(proj.imageUrl || proj.videoUrl) ? (
-                <div className="mb-4 space-y-2 -mx-3 sm:-mx-4">
-                  <div className="rounded-lg sm:rounded-xl overflow-hidden border border-neutral-800">
-                    <ProjectMediaPlayer
-                      imageUrl={proj.imageUrl}
-                      videoUrl={proj.videoUrl}
-                      title={proj.title}
-                      compact={true}
-                    />
-                  </div>
-                  {bgUploadMap[proj.id] && (
-                    <div
-                      className={`px-3 py-2 rounded-lg text-[10px] font-mono flex items-center justify-between gap-2 border ${
+              {(proj.imageUrl || proj.videoUrl) ? (() => {
+                const isDirectUpload = isUploadedDirectVideoUrl(proj.videoUrl);
+                return (
+                  <div className={isDirectUpload ? 'mb-4 space-y-2 flex flex-col items-center' : 'mb-4 space-y-2 -mx-3 sm:-mx-4'}>
+                    <div className={isDirectUpload ? 'w-full flex justify-center' : 'rounded-lg sm:rounded-xl overflow-hidden border border-neutral-800'}>
+                      <ProjectMediaPlayer
+                        imageUrl={proj.imageUrl}
+                        videoUrl={proj.videoUrl}
+                        title={proj.title}
+                        compact={true}
+                      />
+                    </div>
+                    {bgUploadMap[proj.id] && (
+                      <div
+                        className={`w-full px-3 py-2 rounded-lg text-[10px] font-mono flex items-center justify-between gap-2 border ${
                         bgUploadMap[proj.id].state === 'error'
                           ? 'bg-rose-950/60 border-rose-500/40 text-rose-300'
                           : 'bg-neutral-900 border-neutral-800 text-neutral-300'
@@ -1007,7 +1009,8 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                     </div>
                   )}
                 </div>
-              ) : (
+                );
+              })() : (
                 <div className="mb-4 p-6 rounded-xl bg-neutral-900/60 border border-dashed border-neutral-800 text-center text-xs font-mono text-neutral-500 flex flex-col items-center gap-2">
                   <Upload className="w-5 h-5 text-neutral-600" />
                   <span>No photo or video attached yet. Click Edit to upload.</span>
@@ -1237,7 +1240,13 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                             </button>
                           </div>
                         </div>
-                        <div className="-mx-3 sm:-mx-2 rounded-lg sm:rounded-xl overflow-hidden border border-neutral-800 bg-black">
+                        <div
+                          className={
+                            isUploadedDirectVideoUrl(formVideoUrl)
+                              ? 'flex justify-center'
+                              : '-mx-3 sm:-mx-2 rounded-lg sm:rounded-xl overflow-hidden border border-neutral-800 bg-black'
+                          }
+                        >
                           <ProjectMediaPlayer
                             videoUrl={formVideoUrl}
                             imageUrl={undefined}
@@ -1491,7 +1500,13 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
                             <span>Live Video Ready</span>
                           </span>
                         </div>
-                        <div className="-mx-3 sm:-mx-2 rounded-lg sm:rounded-xl overflow-hidden border border-neutral-800 bg-black">
+                        <div
+                          className={
+                            isUploadedDirectVideoUrl(formVideoUrl)
+                              ? 'flex justify-center'
+                              : '-mx-3 sm:-mx-2 rounded-lg sm:rounded-xl overflow-hidden border border-neutral-800 bg-black'
+                          }
+                        >
                           <ProjectMediaPlayer
                             videoUrl={formVideoUrl}
                             imageUrl={undefined}

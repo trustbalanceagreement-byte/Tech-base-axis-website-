@@ -258,15 +258,137 @@ export function parseMediaUrl(raw?: string): ParsedMediaInfo | null {
   return null;
 }
 
-function getAspectClassFromRatio(width: number, height: number): string {
-  if (!width || !height) return 'aspect-video';
-  const ratio = width / height;
-  if (ratio <= 0.65) return 'aspect-[9/16] sm:max-w-[420px] max-h-[600px] mx-auto';
-  if (ratio <= 0.88) return 'aspect-[4/5] sm:max-w-[480px] max-h-[580px] mx-auto';
-  if (ratio <= 1.15) return 'aspect-square sm:max-w-[560px] max-h-[560px] mx-auto';
-  if (ratio <= 1.5) return 'aspect-[4/3]';
-  if (ratio <= 2.05) return 'aspect-video';
-  return 'aspect-[21/9]';
+/**
+ * Returns true strictly for direct uploaded/hosted video files (MP4, WebM, MOV, blob:, data:video/)
+ * so smart border/frame mapping applies ONLY to uploaded videos and leaves YouTube/Vimeo/Instagram/iframes untouched.
+ */
+export function isUploadedDirectVideoUrl(videoUrl?: string): boolean {
+  if (!videoUrl || typeof videoUrl !== 'string') return false;
+  const parsed = parseMediaUrl(videoUrl);
+  return Boolean(parsed && parsed.platform === 'direct_video');
+}
+
+interface VideoCropBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+interface SmartVideoFrameMap {
+  naturalWidth: number;
+  naturalHeight: number;
+  crop: VideoCropBounds;
+  activeAspectRatio: number;
+  borderDetected: boolean;
+}
+
+const ZERO_CROP: VideoCropBounds = { left: 0, top: 0, right: 0, bottom: 0 };
+
+/**
+ * Scans a decoded video frame on an offscreen canvas to detect uniform black/near-black
+ * letterbox or pillarbox bars along all 4 edges (left, right, top, bottom).
+ * Returns normalized crop fractions (0..0.45) and exact active aspect ratio.
+ */
+function detectVideoContentBounds(video: HTMLVideoElement): VideoCropBounds | null {
+  const natW = video.videoWidth;
+  const natH = video.videoHeight;
+  if (!natW || !natH || video.readyState < 2) return null;
+
+  const maxScanDim = 160;
+  const scale = Math.min(1, maxScanDim / Math.max(natW, natH));
+  const w = Math.max(24, Math.round(natW * scale));
+  const h = Math.max(24, Math.round(natH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+
+  try {
+    ctx.drawImage(video, 0, 0, w, h);
+    const { data } = ctx.getImageData(0, 0, w, h);
+
+    // Quick luminance helper
+    const lumaAt = (x: number, y: number): number => {
+      const i = (y * w + x) * 4;
+      return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    };
+
+    // Skip nearly all-black frames (e.g., fade-in at t=0) so we never over-crop
+    let brightSamples = 0;
+    let totalSamples = 0;
+    const stepX = Math.max(1, Math.floor(w / 24));
+    const stepY = Math.max(1, Math.floor(h / 24));
+    for (let y = 0; y < h; y += stepY) {
+      for (let x = 0; x < w; x += stepX) {
+        totalSamples++;
+        if (lumaAt(x, y) > 26) brightSamples++;
+      }
+    }
+    if (totalSamples === 0 || brightSamples / totalSamples < 0.06) {
+      return null;
+    }
+
+    const avgThreshold = 20;
+    const pixelThreshold = 34;
+    const minDarkRatio = 0.94;
+
+    const isDarkColumn = (x: number): boolean => {
+      let sum = 0;
+      let darkCount = 0;
+      for (let y = 0; y < h; y++) {
+        const l = lumaAt(x, y);
+        sum += l;
+        if (l <= pixelThreshold) darkCount++;
+      }
+      return sum / h <= avgThreshold && darkCount / h >= minDarkRatio;
+    };
+
+    const isDarkRow = (y: number): boolean => {
+      let sum = 0;
+      let darkCount = 0;
+      for (let x = 0; x < w; x++) {
+        const l = lumaAt(x, y);
+        sum += l;
+        if (l <= pixelThreshold) darkCount++;
+      }
+      return sum / w <= avgThreshold && darkCount / w >= minDarkRatio;
+    };
+
+    const maxCropX = Math.floor(w * 0.36);
+    const maxCropY = Math.floor(h * 0.36);
+
+    let leftPx = 0;
+    while (leftPx < maxCropX && isDarkColumn(leftPx)) leftPx++;
+
+    let rightPx = 0;
+    while (rightPx < maxCropX && isDarkColumn(w - 1 - rightPx)) rightPx++;
+
+    let topPx = 0;
+    while (topPx < maxCropY && isDarkRow(topPx)) topPx++;
+
+    let bottomPx = 0;
+    while (bottomPx < maxCropY && isDarkRow(h - 1 - bottomPx)) bottomPx++;
+
+    // Ignore negligible noise (< 2.5% of dimension)
+    const minFrac = 0.025;
+    const left = leftPx / w >= minFrac ? leftPx / w : 0;
+    const right = rightPx / w >= minFrac ? rightPx / w : 0;
+    const top = topPx / h >= minFrac ? topPx / h : 0;
+    const bottom = bottomPx / h >= minFrac ? bottomPx / h : 0;
+
+    // Ensure at least 35% of each axis remains visible
+    if (1 - left - right < 0.35 || 1 - top - bottom < 0.35) {
+      return ZERO_CROP;
+    }
+
+    return { left, top, right, bottom };
+  } catch {
+    // Tainted canvas (external non-CORS video) -> skip pixel scan gracefully
+    return null;
+  }
 }
 
 export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
@@ -295,17 +417,66 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
   );
   const isDirectVideo = hasVideo && !instagramData && !youTubeId && !vimeoId && !isIframeEmbed;
 
-  // Native video player state
+  // Native video player state & smart border/frame map
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [videoError, setVideoError] = useState<boolean>(false);
-  const [videoAspectClass, setVideoAspectClass] = useState<string>('aspect-video');
+  const [useCors, setUseCors] = useState<boolean>(() => Boolean(videoUrl && /^https?:\/\//i.test(videoUrl)));
+  const [frameMap, setFrameMap] = useState<SmartVideoFrameMap | null>(null);
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
+  const scanLockedRef = React.useRef<boolean>(false);
+  const lastScanTimeRef = React.useRef<number>(0);
 
   useEffect(() => {
     setVideoError(false);
     setIsPlaying(false);
-    setVideoAspectClass('aspect-video');
+    setUseCors(Boolean(videoUrl && /^https?:\/\//i.test(videoUrl)));
+    setFrameMap(null);
+    scanLockedRef.current = false;
+    lastScanTimeRef.current = 0;
   }, [videoUrl]);
+
+  const applySmartFrameScan = React.useCallback((el: HTMLVideoElement, force = false) => {
+    const natW = el.videoWidth;
+    const natH = el.videoHeight;
+    if (!natW || !natH) return;
+
+    // Always establish exact intrinsic aspect ratio immediately before any canvas scan
+    setFrameMap((prev) => {
+      if (prev && prev.borderDetected && !force) return prev;
+      if (prev && prev.naturalWidth === natW && prev.naturalHeight === natH && el.readyState < 2) {
+        return prev;
+      }
+      return {
+        naturalWidth: natW,
+        naturalHeight: natH,
+        crop: prev?.crop || ZERO_CROP,
+        activeAspectRatio: prev
+          ? (natW * (1 - prev.crop.left - prev.crop.right)) / Math.max(1, natH * (1 - prev.crop.top - prev.crop.bottom))
+          : natW / natH,
+        borderDetected: prev?.borderDetected || false
+      };
+    });
+
+    if (scanLockedRef.current && !force) return;
+    const detected = detectVideoContentBounds(el);
+    if (!detected) return;
+
+    const hasMeaningfulCrop =
+      detected.left > 0 || detected.right > 0 || detected.top > 0 || detected.bottom > 0;
+    const visibleW = Math.max(0.35, 1 - detected.left - detected.right);
+    const visibleH = Math.max(0.35, 1 - detected.top - detected.bottom);
+    const nextRatio = (natW * visibleW) / (natH * visibleH);
+
+    // Lock crop once we detect valid non-black active content so the frame stays rock-steady during playback
+    scanLockedRef.current = true;
+    setFrameMap({
+      naturalWidth: natW,
+      naturalHeight: natH,
+      crop: hasMeaningfulCrop ? detected : ZERO_CROP,
+      activeAspectRatio: nextRatio,
+      borderDetected: hasMeaningfulCrop
+    });
+  }, []);
 
   const handleTogglePlay = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -348,8 +519,25 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
   );
   const isGenericIframe = parsedVideo?.platform === 'generic_iframe';
 
+  const rawDirectRatio = frameMap?.activeAspectRatio;
+  const activeDirectRatio =
+    typeof rawDirectRatio === 'number' && Number.isFinite(rawDirectRatio) && rawDirectRatio > 0.1
+      ? Math.min(4, Math.max(0.25, rawDirectRatio))
+      : 16 / 9;
+  const activeCrop = frameMap?.crop || ZERO_CROP;
+  const visibleWFrac = Math.max(0.35, 1 - activeCrop.left - activeCrop.right);
+  const visibleHFrac = Math.max(0.35, 1 - activeCrop.top - activeCrop.bottom);
+  const maxDirectHeightPx = compact ? 460 : 580;
+  const maxDirectWidthPx = Math.max(200, Math.min(1200, Math.round(maxDirectHeightPx * activeDirectRatio)));
+
   return (
-    <div className={`relative w-full rounded-xl overflow-hidden bg-black flex items-center justify-center group ${className}`}>
+    <div
+      className={`relative w-full overflow-hidden flex items-center justify-center group ${
+        activeMedia === 'video' && isDirectVideo
+          ? 'bg-transparent'
+          : 'rounded-xl bg-black'
+      } ${className}`}
+    >
       {/* 1. INSTAGRAM REEL / POST MEDIA PLAYER - Inline native MP4 (via Graph API) or strictly non-redirecting iframe */}
       {activeMedia === 'video' && instagramData && (
         <InstagramReelPlayer
@@ -433,13 +621,16 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
         </div>
       )}
 
-      {/* 3. DIRECT MP4 / WEBM VIDEO PLAYER - Auto-adapts to intrinsic aspect ratio */}
+      {/* 3. DIRECT UPLOADED MP4 / WEBM VIDEO PLAYER - Smart Border & Exact Aspect Mapping */}
       {activeMedia === 'video' && isDirectVideo && (
-        <div 
+        <div
           onClick={handleTogglePlay}
-          className={`relative w-full bg-black cursor-pointer overflow-hidden flex items-center justify-center ${
-            compact ? videoAspectClass : `${videoAspectClass} max-h-[520px]`
-          }`}
+          style={{
+            aspectRatio: `${activeDirectRatio}`,
+            width: '100%',
+            maxWidth: `${maxDirectWidthPx}px`
+          }}
+          className="relative mx-auto rounded-lg sm:rounded-xl border border-neutral-800/80 bg-black cursor-pointer overflow-hidden shadow-lg"
         >
           <video
             ref={videoRef}
@@ -449,28 +640,60 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
                 : videoUrl
             }
             poster={imageUrl}
+            crossOrigin={useCors ? 'anonymous' : undefined}
             preload="metadata"
             playsInline
             loop
             onLoadedMetadata={(e) => {
-              const el = e.currentTarget;
-              if (el.videoWidth > 0 && el.videoHeight > 0) {
-                setVideoAspectClass(getAspectClassFromRatio(el.videoWidth, el.videoHeight));
+              applySmartFrameScan(e.currentTarget);
+            }}
+            onLoadedData={(e) => {
+              applySmartFrameScan(e.currentTarget);
+            }}
+            onSeeked={(e) => {
+              if (!scanLockedRef.current) applySmartFrameScan(e.currentTarget);
+            }}
+            onTimeUpdate={(e) => {
+              if (scanLockedRef.current) return;
+              const now = performance.now();
+              if (now - lastScanTimeRef.current > 450 && e.currentTarget.currentTime >= 0.25) {
+                lastScanTimeRef.current = now;
+                applySmartFrameScan(e.currentTarget);
               }
             }}
-            onPlay={() => {
+            onPlay={(e) => {
               setVideoError(false);
               setIsPlaying(true);
+              if (!scanLockedRef.current) applySmartFrameScan(e.currentTarget);
             }}
             onPause={() => {
               if (videoRef.current) videoRef.current.muted = true;
               setIsPlaying(false);
             }}
             onError={() => {
+              // If an external host rejects CORS, retry cleanly without crossOrigin before showing an error
+              if (useCors) {
+                setUseCors(false);
+                return;
+              }
               setVideoError(true);
               setIsPlaying(false);
             }}
-            className="w-full h-full object-cover"
+            style={
+              frameMap?.borderDetected
+                ? {
+                    position: 'absolute',
+                    width: `${100 / visibleWFrac}%`,
+                    height: `${100 / visibleHFrac}%`,
+                    left: `${-(activeCrop.left / visibleWFrac) * 100}%`,
+                    top: `${-(activeCrop.top / visibleHFrac) * 100}%`,
+                    maxWidth: 'none',
+                    maxHeight: 'none',
+                    objectFit: 'fill'
+                  }
+                : undefined
+            }
+            className={frameMap?.borderDetected ? 'block' : 'absolute inset-0 w-full h-full object-contain block'}
           />
 
           {videoError ? (

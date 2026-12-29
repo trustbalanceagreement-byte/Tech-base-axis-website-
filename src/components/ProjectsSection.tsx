@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ProjectsHero } from './ProjectsHero';
 import { Project, NavSection } from '../types';
 import { PROJECTS_DATA } from '../data/mockData';
-import { ProjectMediaPlayer } from './ProjectMediaPlayer';
+import { ProjectMediaPlayer, isUploadedDirectVideoUrl } from './ProjectMediaPlayer';
 import {
   loadSavedProjectCategories,
   subscribeProjectCategories,
@@ -196,25 +196,28 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
                     </div>
                   </div>
 
-                  {/* Media Preview: Full-width bleed to card edges for large visible iframe/video */}
-                  {(project.imageUrl || project.videoUrl) && (
-                    <div className="mb-4 space-y-2 -mx-3 sm:-mx-5 lg:-mx-6">
-                      <div className="rounded-lg sm:rounded-xl overflow-hidden border border-neutral-800/80">
-                        <ProjectMediaPlayer
-                          imageUrl={project.imageUrl}
-                          videoUrl={project.videoUrl}
-                          title={project.title}
-                          compact={true}
-                        />
-                      </div>
-                      {bgUploadMap[project.id]?.state === 'running' && (
-                        <div className="px-3 py-1 rounded-lg text-[10px] font-mono bg-neutral-900 border border-neutral-800 text-neutral-300 flex items-center justify-between gap-2">
-                          <span>Syncing video to cloud...</span>
-                          <span className="font-semibold text-[#e61e2b]">{bgUploadMap[project.id].percent}%</span>
+                  {/* Media Preview: Tight smart frame for uploaded videos; full-width bleed for iframes/embeds */}
+                  {(project.imageUrl || project.videoUrl) && (() => {
+                    const isDirectUpload = isUploadedDirectVideoUrl(project.videoUrl);
+                    return (
+                      <div className={isDirectUpload ? 'mb-4 space-y-2 flex flex-col items-center' : 'mb-4 space-y-2 -mx-3 sm:-mx-5 lg:-mx-6'}>
+                        <div className={isDirectUpload ? 'w-full flex justify-center' : 'rounded-lg sm:rounded-xl overflow-hidden border border-neutral-800/80'}>
+                          <ProjectMediaPlayer
+                            imageUrl={project.imageUrl}
+                            videoUrl={project.videoUrl}
+                            title={project.title}
+                            compact={true}
+                          />
                         </div>
-                      )}
-                    </div>
-                  )}
+                        {bgUploadMap[project.id]?.state === 'running' && (
+                          <div className="w-full px-3 py-1 rounded-lg text-[10px] font-mono bg-neutral-900 border border-neutral-800 text-neutral-300 flex items-center justify-between gap-2">
+                            <span>Syncing video to cloud...</span>
+                            <span className="font-semibold text-[#e61e2b]">{bgUploadMap[project.id].percent}%</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Title & Subtitle */}
                   <h2 className="text-xl sm:text-2xl font-bold text-white mb-1 group-hover:text-red-400 transition-colors">
@@ -326,17 +329,26 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
               </div>
             </div>
 
-            {/* Media Player Showcase in Modal (Full left-to-right width) */}
-            {(selectedProjectModal.imageUrl || selectedProjectModal.videoUrl) && (
-              <div className="-mx-2.5 sm:-mx-4 lg:-mx-5 rounded-xl sm:rounded-2xl overflow-hidden border border-neutral-800 shadow-2xl bg-black">
-                <ProjectMediaPlayer
-                  imageUrl={selectedProjectModal.imageUrl}
-                  videoUrl={selectedProjectModal.videoUrl}
-                  title={selectedProjectModal.title}
-                  compact={false}
-                />
-              </div>
-            )}
+            {/* Media Player Showcase in Modal (Tight smart frame for uploaded videos; full-width for iframes) */}
+            {(selectedProjectModal.imageUrl || selectedProjectModal.videoUrl) && (() => {
+              const isDirectUpload = isUploadedDirectVideoUrl(selectedProjectModal.videoUrl);
+              return (
+                <div
+                  className={
+                    isDirectUpload
+                      ? 'flex justify-center'
+                      : '-mx-2.5 sm:-mx-4 lg:-mx-5 rounded-xl sm:rounded-2xl overflow-hidden border border-neutral-800 shadow-2xl bg-black'
+                  }
+                >
+                  <ProjectMediaPlayer
+                    imageUrl={selectedProjectModal.imageUrl}
+                    videoUrl={selectedProjectModal.videoUrl}
+                    title={selectedProjectModal.title}
+                    compact={false}
+                  />
+                </div>
+              );
+            })()}
 
             {/* Overview Section */}
             <div>
