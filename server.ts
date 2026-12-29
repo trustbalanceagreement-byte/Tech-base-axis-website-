@@ -66,8 +66,17 @@ import {
   saveInquiry,
   updateInquiry,
   deleteInquiry,
+  purgeDummyInquiries,
   recordInquiryFromNotification
 } from "./server/inquiryHelper.ts";
+import {
+  isKnownDummyOrTestInquiry,
+  issueHumanChallenge,
+  issueNotifyProofToken,
+  stripBotGuardFields,
+  validateHumanSubmission,
+  verifyNotifyProofToken
+} from "./server/botGuard.ts";
 import {
   acknowledgeCredoConfirmation,
   deleteCredoConfirmation,
@@ -174,15 +183,54 @@ app.get("/api/inquiries", (req, res) => {
   }
 });
 
-// POST /api/inquiries - Save new client inquiry
+// GET /api/human-challenge - Issue stateless signed math check for real human verification
+app.get("/api/human-challenge", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const ip = getClientIp(req);
+  const limit = checkRateLimit(`challenge:${ip}`, 40, 60 * 1000);
+  if (!limit.allowed) {
+    res.setHeader("Retry-After", String(limit.retryAfterSec));
+    return res.status(429).json({ error: "Too many requests. Please wait a moment." });
+  }
+  return res.status(200).json({ success: true, ...issueHumanChallenge() });
+});
+
+// POST /api/inquiries/purge-dummy - Admin-only cleanup of AI/demo/test records
+app.post("/api/inquiries/purge-dummy", (req, res) => {
+  const auth = verifyAdminRequest(req, { requireCsrf: false });
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error });
+  }
+  const result = purgeDummyInquiries();
+  return res.status(200).json({
+    success: true,
+    removedCount: result.removedIds.length,
+    removedIds: result.removedIds,
+    remaining: result.remaining
+  });
+});
+
+// POST /api/inquiries - Bot-protected client inquiry submission
 app.post("/api/inquiries", (req, res) => {
   try {
     const payload = req.body;
     if (!payload || typeof payload !== "object") {
       return res.status(400).json({ error: "Invalid inquiry payload" });
     }
-    const result = saveInquiry(payload);
-    res.status(200).json(result);
+    const humanCheck = validateHumanSubmission(payload, req, {
+      requireChallenge: true,
+      requireEmail: true
+    });
+    if (!humanCheck.ok) {
+      return res.status(humanCheck.status).json({ error: humanCheck.error, code: humanCheck.code });
+    }
+    const cleanPayload = stripBotGuardFields(payload);
+    const result = saveInquiry(cleanPayload);
+    const notifyProof = issueNotifyProofToken(
+      String(result.id || cleanPayload.id || ""),
+      String(cleanPayload.eventType || "contact_enquiry")
+    );
+    res.status(200).json({ ...result, _notifyProof: notifyProof });
   } catch (err: any) {
     console.error("Error saving inquiry:", err);
     res.status(500).json({ error: err?.message || "Failed to save inquiry" });
@@ -839,21 +887,29 @@ app.get("/api/notifications/status", (req, res) => {
   res.status(200).json({ success: true, events: getNotificationDeliveryStatusList() });
 });
 
-// POST /api/notify-booking (Legacy alias routed through unified validated orchestrator)
+// POST /api/notify-booking (Legacy alias routed through bot-protected validated orchestrator)
 app.post("/api/notify-booking", async (req, res) => {
   const ip = getClientIp(req);
-  const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+  const limit = checkRateLimit(`notify:${ip}`, 10, 60 * 1000);
   if (!limit.allowed) {
     res.setHeader("Retry-After", String(limit.retryAfterSec));
     return res.status(429).json({ error: "Too many requests" });
   }
   try {
-    const payload: AdminNotificationEvent = req.body;
-    if (!payload?.clientName && !payload?.email) {
-      return res.status(400).json({ error: "Missing required clientName or email" });
+    const payload: any = req.body;
+    const proofRef = payload?.bookingId || payload?.appointmentId || payload?.inquiryId || payload?.clientId;
+    const hasValidProof = verifyNotifyProofToken(payload?._notifyProof, proofRef ? String(proofRef) : undefined);
+    if (!hasValidProof) {
+      const humanCheck = validateHumanSubmission(payload, req, {
+        requireChallenge: true,
+        requireEmail: true
+      });
+      if (!humanCheck.ok) {
+        return res.status(humanCheck.status).json({ error: humanCheck.error, code: humanCheck.code });
+      }
     }
     const result = await dispatchAdminNotification({
-      ...payload,
+      ...stripBotGuardFields(payload),
       eventType: payload.eventType || "inquiry_message"
     });
     res.status(200).json(result);
@@ -916,10 +972,10 @@ app.delete("/api/register-admin-device", (req, res) => {
 });
 
 // POST /api/notify-admin
-// Central server-side handler for all supported business events (rate-limited, validated, idempotent)
+// Central server-side handler for all supported business events (rate-limited, bot-protected, validated, idempotent)
 app.post("/api/notify-admin", async (req, res) => {
   const ip = getClientIp(req);
-  const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+  const limit = checkRateLimit(`notify:${ip}`, 15, 60 * 1000);
   if (!limit.allowed) {
     res.setHeader("Retry-After", String(limit.retryAfterSec));
     return res.status(429).json({ error: "Too many notification requests. Please wait." });
@@ -929,7 +985,47 @@ app.post("/api/notify-admin", async (req, res) => {
     if (!eventData || typeof eventData !== "object") {
       return res.status(400).json({ error: "Missing notification payload" });
     }
-    const result = await dispatchAdminNotification(eventData);
+    if (isKnownDummyOrTestInquiry(eventData)) {
+      return res.status(400).json({ error: "Test or demo notifications are blocked." });
+    }
+    const evType = String(eventData.eventType || "").trim();
+    const isSignupEvent = evType === "account_created" || evType === "user_signup";
+    const isBookingEvent = !isSignupEvent && evType !== "credo_technology_booking";
+
+    if (isSignupEvent) {
+      const signupCheck = validateHumanSubmission(eventData, req, {
+        requireChallenge: false,
+        requireEmail: true,
+        maxPerIpPer10Min: 5,
+        maxPerEmailPerHour: 2
+      });
+      if (!signupCheck.ok) {
+        return res.status(signupCheck.status).json({ error: signupCheck.error });
+      }
+    } else if (isBookingEvent) {
+      const proofRef =
+        eventData.bookingId ||
+        eventData.appointmentId ||
+        eventData.quoteId ||
+        eventData.enquiryId ||
+        eventData.inquiryId ||
+        eventData.clientId ||
+        eventData.eventId;
+      const hasValidProof = verifyNotifyProofToken(
+        eventData._notifyProof,
+        proofRef ? String(proofRef) : undefined
+      );
+      if (!hasValidProof) {
+        const humanCheck = validateHumanSubmission(eventData, req, {
+          requireChallenge: true,
+          requireEmail: true
+        });
+        if (!humanCheck.ok) {
+          return res.status(humanCheck.status).json({ error: humanCheck.error, code: humanCheck.code });
+        }
+      }
+    }
+    const result = await dispatchAdminNotification(stripBotGuardFields(eventData));
     res.status(200).json(result);
   } catch (error: any) {
     const isValidation = /Unsupported|requires|must be/i.test(error?.message || "");

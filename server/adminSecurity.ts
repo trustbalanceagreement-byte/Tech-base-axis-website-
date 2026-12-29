@@ -222,6 +222,43 @@ export function verifySessionToken(token?: string | null): AdminSessionPayload |
   }
 }
 
+export function signScopedToken(purpose: string, payload: Record<string, any>, ttlMs: number): string {
+  const now = Date.now();
+  const envelope = {
+    p: purpose,
+    iat: now,
+    exp: now + ttlMs,
+    d: payload
+  };
+  const encoded = base64UrlEncode(JSON.stringify(envelope));
+  const sig = signData(`${purpose}:${encoded}`);
+  return `${encoded}.${sig}`;
+}
+
+export function verifyScopedToken<T = Record<string, any>>(purpose: string, token?: string | null): T | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+
+  const expected = signData(`${purpose}:${encoded}`);
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const decoded = JSON.parse(base64UrlDecode(encoded));
+    if (!decoded || decoded.p !== purpose) return null;
+    if (Date.now() > Number(decoded.exp || 0)) return null;
+    return decoded.d as T;
+  } catch {
+    return null;
+  }
+}
+
 export function parseCookies(cookieHeader?: string | string[]): Record<string, string> {
   const out: Record<string, string> = {};
   if (!cookieHeader) return out;

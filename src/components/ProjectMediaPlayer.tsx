@@ -258,6 +258,17 @@ export function parseMediaUrl(raw?: string): ParsedMediaInfo | null {
   return null;
 }
 
+function getAspectClassFromRatio(width: number, height: number): string {
+  if (!width || !height) return 'aspect-video';
+  const ratio = width / height;
+  if (ratio <= 0.65) return 'aspect-[9/16] sm:max-w-[420px] max-h-[600px] mx-auto';
+  if (ratio <= 0.88) return 'aspect-[4/5] sm:max-w-[480px] max-h-[580px] mx-auto';
+  if (ratio <= 1.15) return 'aspect-square sm:max-w-[560px] max-h-[560px] mx-auto';
+  if (ratio <= 1.5) return 'aspect-[4/3]';
+  if (ratio <= 2.05) return 'aspect-video';
+  return 'aspect-[21/9]';
+}
+
 export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
   imageUrl,
   videoUrl,
@@ -287,11 +298,13 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
   // Native video player state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [videoError, setVideoError] = useState<boolean>(false);
+  const [videoAspectClass, setVideoAspectClass] = useState<string>('aspect-video');
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     setVideoError(false);
     setIsPlaying(false);
+    setVideoAspectClass('aspect-video');
   }, [videoUrl]);
 
   const handleTogglePlay = (e?: React.MouseEvent) => {
@@ -330,9 +343,13 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
       videoUrl &&
       /facebook\.com\/(?:reel\/|share\/r\/)/i.test(videoUrl)
   );
+  const isYouTubeShort = Boolean(
+    youTubeId && videoUrl && /youtube\.com\/shorts\//i.test(videoUrl)
+  );
+  const isGenericIframe = parsedVideo?.platform === 'generic_iframe';
 
   return (
-    <div className={`relative w-full rounded-xl overflow-hidden bg-neutral-950 group ${className}`}>
+    <div className={`relative w-full rounded-xl overflow-hidden bg-black flex items-center justify-center group ${className}`}>
       {/* 1. INSTAGRAM REEL / POST MEDIA PLAYER - Inline native MP4 (via Graph API) or strictly non-redirecting iframe */}
       {activeMedia === 'video' && instagramData && (
         <InstagramReelPlayer
@@ -344,12 +361,20 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
         />
       )}
 
-      {/* 2. YOUTUBE VIDEO PLAYER */}
+      {/* 2. YOUTUBE VIDEO PLAYER (Full-width responsive framing across Shorts & 16:9) */}
       {activeMedia === 'video' && youTubeId && !instagramData && (
-        <div className="relative w-full aspect-video bg-black overflow-hidden">
+        <div
+          className={`relative w-full bg-black overflow-hidden ${
+            isYouTubeShort
+              ? 'aspect-[9/16] sm:max-w-[420px] max-h-[600px] mx-auto'
+              : compact
+                ? 'aspect-video min-h-[240px] sm:min-h-[300px]'
+                : 'aspect-video min-h-[280px] sm:min-h-[400px]'
+          }`}
+        >
           <iframe
             src={`https://www.youtube-nocookie.com/embed/${youTubeId}?rel=0&modestbranding=1&playsinline=1`}
-            className="w-full h-full block border-0"
+            className="absolute inset-0 w-full h-full block border-0"
             referrerPolicy="no-referrer-when-downgrade"
             sandbox="allow-scripts allow-same-origin allow-presentation"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -361,10 +386,16 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
 
       {/* 2.5 VIMEO VIDEO PLAYER */}
       {activeMedia === 'video' && vimeoId && !instagramData && !youTubeId && (
-        <div className="relative w-full aspect-video bg-black overflow-hidden">
+        <div
+          className={`relative w-full bg-black overflow-hidden ${
+            compact
+              ? 'aspect-video min-h-[240px] sm:min-h-[300px]'
+              : 'aspect-video min-h-[280px] sm:min-h-[400px]'
+          }`}
+        >
           <iframe
             src={`https://player.vimeo.com/video/${vimeoId}?autoplay=0&title=0&byline=0`}
-            className="w-full h-full block border-0"
+            className="absolute inset-0 w-full h-full block border-0"
             referrerPolicy="no-referrer-when-downgrade"
             sandbox="allow-scripts allow-same-origin allow-presentation"
             allow="autoplay; fullscreen; picture-in-picture"
@@ -379,15 +410,19 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
         <div
           className={`relative w-full bg-black overflow-hidden ${
             isFacebookReel
-              ? compact
-                ? 'h-[400px] sm:h-[460px]'
-                : 'h-[440px] sm:h-[540px]'
-              : 'aspect-video'
+              ? 'aspect-[9/16] sm:max-w-[420px] max-h-[600px] mx-auto'
+              : isGenericIframe
+                ? compact
+                  ? 'aspect-[4/3] sm:aspect-video min-h-[300px] sm:min-h-[380px]'
+                  : 'aspect-[4/3] sm:aspect-video min-h-[340px] sm:min-h-[460px]'
+                : compact
+                  ? 'aspect-video min-h-[240px] sm:min-h-[300px]'
+                  : 'aspect-video min-h-[280px] sm:min-h-[400px]'
           }`}
         >
           <iframe
             src={parsedVideo.embedUrl}
-            className="w-full h-full block border-0 bg-black"
+            className="absolute inset-0 w-full h-full block border-0 bg-black"
             scrolling="no"
             referrerPolicy="no-referrer-when-downgrade"
             sandbox="allow-scripts allow-same-origin allow-presentation"
@@ -398,12 +433,12 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
         </div>
       )}
 
-      {/* 3. DIRECT MP4 / WEBM VIDEO PLAYER - Smooth Controls & Mobile Glitch Free */}
+      {/* 3. DIRECT MP4 / WEBM VIDEO PLAYER - Auto-adapts to intrinsic aspect ratio */}
       {activeMedia === 'video' && isDirectVideo && (
         <div 
           onClick={handleTogglePlay}
-          className={`relative w-full bg-black cursor-pointer overflow-hidden ${
-            compact ? 'aspect-video' : 'aspect-video max-h-[460px]'
+          className={`relative w-full bg-black cursor-pointer overflow-hidden flex items-center justify-center ${
+            compact ? videoAspectClass : `${videoAspectClass} max-h-[520px]`
           }`}
         >
           <video
@@ -417,6 +452,12 @@ export const ProjectMediaPlayer: React.FC<ProjectMediaPlayerProps> = ({
             preload="metadata"
             playsInline
             loop
+            onLoadedMetadata={(e) => {
+              const el = e.currentTarget;
+              if (el.videoWidth > 0 && el.videoHeight > 0) {
+                setVideoAspectClass(getAspectClassFromRatio(el.videoWidth, el.videoHeight));
+              }
+            }}
             onPlay={() => {
               setVideoError(false);
               setIsPlaying(true);
@@ -643,7 +684,7 @@ const InstagramReelPlayer: React.FC<{
   return (
     <div
       className={`relative w-full overflow-hidden bg-black ${
-        compact ? 'h-[370px] sm:h-[460px]' : 'h-[410px] sm:h-[540px]'
+        compact ? 'h-[410px] sm:h-[500px]' : 'h-[450px] sm:h-[580px]'
       }`}
     >
       <iframe

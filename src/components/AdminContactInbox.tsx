@@ -62,6 +62,8 @@ interface Props {
   onUpdateStatus: (id: string, status: ClientInquiry['status']) => void;
   onOpen: (inq: ClientInquiry) => void;
   onDelete: (inq: ClientInquiry) => void;
+  onPurgeDummy?: () => void;
+  purgeBusy?: boolean;
 }
 
 export const AdminContactInbox: React.FC<Props> = (p) => {
@@ -127,6 +129,17 @@ export const AdminContactInbox: React.FC<Props> = (p) => {
               <RotateCcw className={`w-3.5 h-3.5 ${p.isRefreshing ? 'animate-spin text-red-400' : 'text-neutral-400'}`} />
               {p.isRefreshing ? 'Refreshing...' : 'Refresh'}
             </button>
+            {p.onPurgeDummy && (
+              <button
+                type="button"
+                onClick={p.onPurgeDummy}
+                disabled={p.purgeBusy}
+                className="px-3 py-1.5 rounded-lg text-xs font-mono flex items-center gap-1.5 bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 border border-rose-700/50 disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                {p.purgeBusy ? 'Cleaning...' : 'Clean Dummy/Bots'}
+              </button>
+            )}
             <button
               type="button"
               onClick={p.onEnablePush}

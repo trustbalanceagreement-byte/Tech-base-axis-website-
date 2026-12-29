@@ -1,1 +1,136 @@
-[]
+[
+  {
+    "id": "proj-1798538050054",
+    "title": "Antara Decoration",
+    "subtitle": "Engineered by Tech Base Axis",
+    "category": "Wedding Planner",
+    "status": "Production",
+    "year": "2026",
+    "featured": true,
+    "description": "\"Custom Wedding Planner Website Professional Web Design Showcase\"",
+    "fullOverview": "\"Custom Wedding Planner Website Professional Web Design Showcase\"",
+    "architectureHighlights": [
+      "Fully SEO,GEO,AEO",
+      "Desktop and mobile responsive"
+    ],
+    "metrics": [
+      {
+        "label": "Uptime SLA",
+        "value": "99.99%"
+      },
+      {
+        "label": "Response Time",
+        "value": "<35ms"
+      },
+      {
+        "label": "Active Users",
+        "value": "10k+"
+      }
+    ],
+    "techStack": [
+      "React 19",
+      "TypeScript",
+      "Node.js",
+      "Tailwind CSS"
+    ],
+    "videoUrl": "https://www.youtube.com/watch?v=ebFiV6jfKrk",
+    "mediaType": "video",
+    "mediaSource": "youtube_embed",
+    "createdAt": "2026-12-29T09:57:31.979Z",
+    "updatedAt": "2026-12-29T09:57:31.990Z"
+  },
+  {
+    "mediaSource": "youtube_embed",
+    "title": "Sourav Decoration",
+    "videoUrl": "https://www.youtube.com/watch?v=a2fl2NZVDBA",
+    "architectureHighlights": [
+      "Full SEO,GEO,AEO",
+      "Mobile Responsive"
+    ],
+    "subtitle": "Wedding Planner",
+    "fileName": "",
+    "category": "Wedding Planner",
+    "updatedAt": "2026-12-26T09:08:03.744Z",
+    "createdAt": "2026-12-24T09:17:22.817Z",
+    "techStack": [
+      "React 19",
+      "TypeScript",
+      "Node.js",
+      "Tailwind CSS"
+    ],
+    "metrics": [
+      {
+        "label": "Uptime SLA",
+        "value": "99.99%"
+      },
+      {
+        "value": "<35ms",
+        "label": "Response Time"
+      },
+      {
+        "label": "Active Users",
+        "value": "10k+"
+      }
+    ],
+    "mimeType": "",
+    "storagePath": "",
+    "id": "proj-1798103692390",
+    "featured": true,
+    "mediaType": "video",
+    "status": "Production",
+    "githubUrl": "",
+    "year": "2026",
+    "demoUrl": "",
+    "fullOverview": "Production system architecture overview.",
+    "description": "High-performance production architecture built for scale."
+  },
+  {
+    "mediaSource": "uploaded_video",
+    "mimeType": "video/mp4",
+    "updatedAt": "2026-12-23T14:49:20.452Z",
+    "year": "2026",
+    "techStack": [
+      "React 19",
+      "TypeScript",
+      "Node.js",
+      "Tailwind CSS"
+    ],
+    "createdAt": "2026-12-23T14:49:20.452Z",
+    "architectureHighlights": [
+      "FULLY SEO,GEO,AEO",
+      "Mobile Responsive",
+      "Desktop Responsive",
+      "Modern UI/UX Design",
+      "Motion effect & Animation"
+    ],
+    "featured": true,
+    "storagePath": "Tech Base Axis Storege/videos/1798036999381_VID_20260527_091043_317.mp4",
+    "videoUrl": "https://httjpsskqtgjtmjgrjgs.supabase.co/storage/v1/object/public/Tech%20Base%20Axis%20Storege/videos/1798036999381_VID_20260527_091043_317.mp4",
+    "id": "proj-1798036981170",
+    "demoUrl": "",
+    "title": "Iron fitness",
+    "githubUrl": "",
+    "fileSizeBytes": 19790531,
+    "metrics": [
+      {
+        "label": "Uptime SLA",
+        "value": "99.99%"
+      },
+      {
+        "label": "Response Time",
+        "value": "<35ms"
+      },
+      {
+        "label": "Active Users",
+        "value": "10k+"
+      }
+    ],
+    "fullOverview": "Production system architecture overview.",
+    "subtitle": "This is a kalyani Gym",
+    "fileName": "VID_20260527_091043_317.mp4",
+    "category": "Gym",
+    "status": "Production",
+    "mediaType": "video",
+    "description": "High-performance production architecture built for scale."
+  }
+]

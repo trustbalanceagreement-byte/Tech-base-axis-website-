@@ -190,6 +190,12 @@ export async function uploadFileToSupabase(
     lastSupabaseError
   );
   if (isHardStorageReject) {
+    if (/exceeded the maximum allowed size|payload too large|entity too large|file size/i.test(lastSupabaseError)) {
+      const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
+      throw new Error(
+        `This file is ${sizeMB} MB, which exceeds Supabase Free plan's 50 MB limit. Compress it under 50 MB or paste a YouTube/Google Drive link.`
+      );
+    }
     throw new Error(`Supabase Storage rejected this file: ${lastSupabaseError}`);
   }
 

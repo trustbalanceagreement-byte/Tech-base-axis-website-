@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { ClientInquiry, ServicePackage, NavSection } from '../types';
 import { FOUNDER_INFO, SERVICE_PACKAGES } from '../data/mockData';
+import { submitVerifiedInquiryToCloud } from '../data/inquiryData';
 import { dispatchNotifyAdmin } from '../utils/notifyAdminClient';
+import { HumanVerificationField, HumanVerificationPayload } from './HumanVerificationField';
 import { 
   Send, 
   Mail, 
@@ -69,6 +71,17 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
   const [submitted, setSubmitted] = useState(false);
   const [lastSubmittedId, setLastSubmittedId] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [challengeResetKey, setChallengeResetKey] = useState(0);
+  const [humanVerification, setHumanVerification] = useState<HumanVerificationPayload>({
+    _hp: '',
+    _formStartedAt: Date.now(),
+    _challengeToken: '',
+    _challengeAnswer: ''
+  });
+  const handleVerificationChange = useCallback((payload: HumanVerificationPayload) => {
+    setHumanVerification(payload);
+  }, []);
 
   const toggleFeature = (feature: string) => {
     setFormData((prev) => {
@@ -84,7 +97,15 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.clientName || !formData.email) return;
+    setSubmitError(null);
+    if (!formData.clientName.trim() || !formData.email.trim()) {
+      setSubmitError('Please enter your name and email address.');
+      return;
+    }
+    if (!humanVerification._challengeToken || !humanVerification._challengeAnswer.trim()) {
+      setSubmitError('Please complete the human verification question before submitting.');
+      return;
+    }
 
     const generatedId = `inq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -102,10 +123,10 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
 
     const newInquiry: ClientInquiry = {
       id: generatedId,
-      clientName: formData.clientName,
-      email: formData.email,
-      phone: formData.phone || undefined,
-      company: formData.company || 'Direct Founder',
+      clientName: formData.clientName.trim(),
+      email: formData.email.trim(),
+      phone: formData.phone.trim() || undefined,
+      company: formData.company.trim() || 'Direct Founder',
       projectType: requestType === 'quote_request' ? formData.websiteType : formData.projectType,
       websiteType: requestType === 'quote_request' ? formData.websiteType : undefined,
       selectedFeatures: requestType === 'quote_request' ? formData.selectedFeatures : undefined,
@@ -123,34 +144,33 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
     };
 
     setIsSubmitting(true);
-    let savedToDb = false;
-    try {
-      const saveResult = await Promise.resolve(onInquirySubmitted(newInquiry));
-      savedToDb = saveResult !== false;
-    } catch {
-      savedToDb = false;
-    }
-
-    setLastSubmittedId(newInquiry.id);
-    setSubmitted(true);
+    const saveResult = await submitVerifiedInquiryToCloud(newInquiry, humanVerification);
     setIsSubmitting(false);
 
-    if (!savedToDb) {
+    if (!saveResult.ok) {
+      setSubmitError(saveResult.error || 'Verification failed. Please check your details and try again.');
+      setChallengeResetKey((k) => k + 1);
       return;
     }
 
-    // Call backend REST API to dispatch Telegram & Admin-Only Web Push notification
+    Promise.resolve(onInquirySubmitted(newInquiry)).catch(() => {});
+    setLastSubmittedId(newInquiry.id);
+    setSubmitted(true);
+    setChallengeResetKey((k) => k + 1);
+
+    // Call backend REST API to dispatch Telegram & Admin-Only Web Push notification with verified proof token
     try {
       let payload: any = {
         eventType: requestType,
         eventId: newInquiry.id,
         idempotencyKey: `${requestType}:${newInquiry.id}`,
+        _notifyProof: saveResult.notifyProof,
         clientId: newInquiry.id,
         clientName: newInquiry.clientName,
         clientEmail: newInquiry.email,
         email: newInquiry.email,
-        clientPhone: formData.phone || '',
-        phone: formData.phone || '',
+        clientPhone: formData.phone.trim() || '',
+        phone: formData.phone.trim() || '',
         company: newInquiry.company,
         timestamp: newInquiry.createdAt
       };
@@ -682,6 +702,18 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
                   />
                 </div>
 
+                {/* Human Verification (blocks automated bot submissions) */}
+                <HumanVerificationField
+                  resetKey={challengeResetKey}
+                  onChange={handleVerificationChange}
+                />
+
+                {submitError && (
+                  <div className="p-3 rounded-xl bg-rose-950/75 border border-rose-600/60 text-rose-200 text-xs font-mono">
+                    {submitError}
+                  </div>
+                )}
+
                 {/* Submit Action */}
                 <button
                   type="submit"
@@ -689,7 +721,7 @@ export const ContactSection: React.FC<ContactSectionProps> = ({
                   disabled={isSubmitting}
                   className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-mono font-bold text-sm shadow-lg shadow-red-600/25 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
-                  <span>{isSubmitting ? 'Submitting...' : 'Submit'}</span>
+                  <span>{isSubmitting ? 'Verifying & Submitting...' : 'Submit'}</span>
                 </button>
               </form>
             )}

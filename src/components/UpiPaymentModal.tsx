@@ -46,6 +46,7 @@ export interface PaymentOrderData {
   notes?: string;
   period?: string;
   planCategory?: 'subscription' | 'maintenance';
+  notifyProof?: string;
 }
 
 interface UpiPaymentModalProps {
@@ -414,6 +415,7 @@ export const UpiPaymentModal: React.FC<UpiPaymentModalProps> = ({
       eventType: bookingEventType,
       eventId: order.bookingId,
       idempotencyKey: `${bookingEventType}:${order.bookingId}`,
+      _notifyProof: order.notifyProof,
       planCategory: order.planCategory,
       clientId: order.bookingId,
       clientName: order.clientName,

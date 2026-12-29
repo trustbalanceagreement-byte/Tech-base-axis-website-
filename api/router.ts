@@ -37,9 +37,18 @@ import { processVerifyPayment } from '../server/verifyPayment.js';
 import {
   deleteInquiry,
   getInquiriesList,
+  purgeDummyInquiries,
   saveInquiry,
   updateInquiry
 } from '../server/inquiryHelper.js';
+import {
+  isKnownDummyOrTestInquiry,
+  issueHumanChallenge,
+  issueNotifyProofToken,
+  stripBotGuardFields,
+  validateHumanSubmission,
+  verifyNotifyProofToken
+} from '../server/botGuard.js';
 import { resolveInstagramMedia } from '../server/instagramMediaHelper.js';
 import {
   createSignedSupabaseUploadUrl,
@@ -280,11 +289,23 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    // 2. Notification dispatch endpoints (rate-limited, validated, idempotent)
+    // 1b. Stateless human verification challenge for booking, appointment & inquiry forms
+    if (subpath === '/human-challenge') {
+      if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+      const ip = getClientIp(req);
+      const limit = checkRateLimit(`challenge:${ip}`, 40, 60 * 1000);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSec));
+        return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
+      }
+      return res.status(200).json({ success: true, ...issueHumanChallenge() });
+    }
+
+    // 2. Notification dispatch endpoints (rate-limited, validated, bot-protected, idempotent)
     if (subpath === '/notify-admin') {
       if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
       const ip = getClientIp(req);
-      const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+      const limit = checkRateLimit(`notify:${ip}`, 15, 60 * 1000);
       if (!limit.allowed) {
         res.setHeader('Retry-After', String(limit.retryAfterSec));
         return res.status(429).json({ error: 'Too many notification requests. Please wait.' });
@@ -294,7 +315,38 @@ export default async function handler(req: any, res: any) {
         if (!eventData || typeof eventData !== 'object' || Array.isArray(eventData)) {
           return res.status(400).json({ error: 'Missing notification payload' });
         }
-        const result = await dispatchAdminNotification(eventData);
+        if (isKnownDummyOrTestInquiry(eventData)) {
+          return res.status(400).json({ error: 'Test or demo notifications are blocked.' });
+        }
+        const evType = String(eventData.eventType || '').trim();
+        const isSignupEvent = evType === 'account_created' || evType === 'user_signup';
+        const isBookingEvent = !isSignupEvent && evType !== 'credo_technology_booking';
+
+        if (isSignupEvent) {
+          const signupCheck = validateHumanSubmission(eventData, req, {
+            requireChallenge: false,
+            requireEmail: true,
+            maxPerIpPer10Min: 5,
+            maxPerEmailPerHour: 2
+          });
+          if (!signupCheck.ok) {
+            return res.status(signupCheck.status).json({ error: signupCheck.error });
+          }
+        } else if (isBookingEvent) {
+          const proofRef = eventData.bookingId || eventData.appointmentId || eventData.quoteId || eventData.enquiryId || eventData.inquiryId || eventData.clientId || eventData.eventId;
+          const hasValidProof = verifyNotifyProofToken(eventData._notifyProof, proofRef ? String(proofRef) : undefined);
+          if (!hasValidProof) {
+            const humanCheck = validateHumanSubmission(eventData, req, {
+              requireChallenge: true,
+              requireEmail: true
+            });
+            if (!humanCheck.ok) {
+              return res.status(humanCheck.status).json({ error: humanCheck.error, code: humanCheck.code });
+            }
+          }
+        }
+
+        const result = await dispatchAdminNotification(stripBotGuardFields(eventData));
         return res.status(200).json(result);
       } catch (error: any) {
         const isValidation = /Unsupported|requires|must be/i.test(error?.message || '');
@@ -305,17 +357,25 @@ export default async function handler(req: any, res: any) {
     if (subpath === '/notify-booking') {
       if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
       const ip = getClientIp(req);
-      const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+      const limit = checkRateLimit(`notify:${ip}`, 10, 60 * 1000);
       if (!limit.allowed) {
         res.setHeader('Retry-After', String(limit.retryAfterSec));
         return res.status(429).json({ error: 'Too many requests' });
       }
       const payload = parseBody(req);
-      if (!payload?.clientName && !payload?.email) {
-        return res.status(400).json({ error: 'Missing required clientName or email' });
+      const proofRef = payload?.bookingId || payload?.appointmentId || payload?.inquiryId || payload?.clientId;
+      const hasValidProof = verifyNotifyProofToken(payload?._notifyProof, proofRef ? String(proofRef) : undefined);
+      if (!hasValidProof) {
+        const humanCheck = validateHumanSubmission(payload, req, {
+          requireChallenge: true,
+          requireEmail: true
+        });
+        if (!humanCheck.ok) {
+          return res.status(humanCheck.status).json({ error: humanCheck.error, code: humanCheck.code });
+        }
       }
       const result = await dispatchAdminNotification({
-        ...payload,
+        ...stripBotGuardFields(payload),
         eventType: payload.eventType || 'inquiry_message'
       });
       return res.status(200).json(result);
@@ -338,7 +398,43 @@ export default async function handler(req: any, res: any) {
       return res.status(result.status).json(result.body);
     }
 
-    // 4. Inquiries (Resilient persistence across inquiryHelper + Supabase Storage)
+    // 4. Inquiries (Bot-protected persistence across inquiryHelper + Supabase Storage)
+    if (subpath === '/inquiries/purge-dummy') {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+      const auth = verifyAdminRequest(req, { requireCsrf: false });
+      if (!auth.ok) return res.status(auth.status || 401).json({ error: auth.error });
+      const localResult = purgeDummyInquiries();
+      const cloudRemoved: string[] = [];
+      try {
+        const bucketName = await resolveActiveBucket();
+        const { data: files } = await supabaseServerClient.storage
+          .from(bucketName)
+          .list(INQUIRY_FOLDER, { limit: 300 });
+        if (Array.isArray(files)) {
+          const toDelete: string[] = [];
+          for (const f of files) {
+            if (!f?.name?.endsWith('.json')) continue;
+            const fid = f.name.replace(/\.json$/, '');
+            const item = await readInquiryOneFromSupabase(fid);
+            if (!item || isKnownDummyOrTestInquiry({ ...item, id: item.id || fid })) {
+              toDelete.push(inquiryPathFor(fid));
+              cloudRemoved.push(fid);
+            }
+          }
+          if (toDelete.length > 0) {
+            await supabaseServerClient.storage.from(bucketName).remove(toDelete);
+          }
+        }
+      } catch (_) {}
+      const uniqueRemoved = Array.from(new Set([...localResult.removedIds, ...cloudRemoved]));
+      return res.status(200).json({
+        success: true,
+        removedCount: uniqueRemoved.length,
+        removedIds: uniqueRemoved,
+        remaining: localResult.remaining
+      });
+    }
+
     if (subpath === '/inquiries') {
       if (req.method === 'POST') {
         const inq = parseBody(req);
@@ -346,10 +442,24 @@ export default async function handler(req: any, res: any) {
         if (!id || typeof inq?.clientName !== 'string') {
           return res.status(400).json({ error: 'Invalid inquiry' });
         }
-        const record = { ...inq, id: inq.id, cloudSavedAt: new Date().toISOString() };
+        const humanCheck = validateHumanSubmission(inq, req, {
+          requireChallenge: true,
+          requireEmail: true
+        });
+        if (!humanCheck.ok) {
+          return res.status(humanCheck.status).json({ error: humanCheck.error, code: humanCheck.code });
+        }
+        const cleanInq = stripBotGuardFields(inq);
+        const record = { ...cleanInq, id: cleanInq.id, cloudSavedAt: new Date().toISOString() };
         const serverSaved = saveInquiry(record);
         const cloudSaved = await writeInquiryOneToSupabase(id, record);
-        return res.status(200).json({ success: Boolean(serverSaved?.success || cloudSaved), id, cloudSaved });
+        const notifyProof = issueNotifyProofToken(String(cleanInq.id || id), String(cleanInq.eventType || 'contact_enquiry'));
+        return res.status(200).json({
+          success: Boolean(serverSaved?.success || cloudSaved),
+          id,
+          cloudSaved,
+          _notifyProof: notifyProof
+        });
       }
 
       if (req.method === 'PUT') {
@@ -401,14 +511,18 @@ export default async function handler(req: any, res: any) {
             const names = files.filter((f: any) => f.name.endsWith('.json')).slice(0, 300);
             const items = await Promise.all(names.map((f: any) => readInquiryOneFromSupabase(f.name.replace(/\.json$/, ''))));
             for (const item of items) {
-              if (item?.id) merged.set(String(item.id), { ...merged.get(String(item.id)), ...item });
+              if (item?.id && !isKnownDummyOrTestInquiry(item)) {
+                merged.set(String(item.id), { ...merged.get(String(item.id)), ...item });
+              }
             }
           }
         } catch (_) {}
 
-        const all = Array.from(merged.values()).sort((a, b) =>
-          String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
-        );
+        const all = Array.from(merged.values())
+          .filter((item) => item && !isKnownDummyOrTestInquiry(item))
+          .sort((a, b) =>
+            String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
+          );
 
         if (planEmail) {
           const mine = all

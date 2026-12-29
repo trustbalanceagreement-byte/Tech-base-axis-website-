@@ -18,6 +18,7 @@ import {
 } from './webPushService.js';
 import { recordAuditLog, ensureSecurityHydrated } from './adminSecurity.js';
 import { getAdminDataFromSupabase, syncAdminDataToSupabase } from './supabaseHelper.js';
+import { isKnownDummyOrTestInquiry } from './botGuard.js';
 
 const dataDir = process.env.VERCEL
   ? path.join('/tmp', 'tba_data')
@@ -390,11 +391,20 @@ export async function dispatchAdminNotification(rawEvent: any): Promise<Dispatch
   inFlightKeys.add(idempotencyKey);
 
   try {
-    // Preserve existing local/server inquiry and recent-notification storage (skip general inquiries for Credo Tech isolation)
-    try {
-      recordRecentNotification(event);
-    } catch (_) {}
-    if (event.eventType !== 'credo_technology_booking') {
+    // Preserve existing local/server inquiry and recent-notification storage
+    // Skip Credo isolated bookings, account signups, and any dummy/test payloads
+    const skipInquiryPersistence =
+      event.eventType === 'credo_technology_booking' ||
+      event.eventType === 'account_created' ||
+      event.eventType === 'user_signup' ||
+      isKnownDummyOrTestInquiry(event);
+
+    if (!isKnownDummyOrTestInquiry(event)) {
+      try {
+        recordRecentNotification(event);
+      } catch (_) {}
+    }
+    if (!skipInquiryPersistence) {
       try {
         recordInquiryFromNotification(event);
       } catch (_) {}

@@ -5,6 +5,7 @@ import { ClientInquiry, NavSection, ServicePackage, PackageFeature, Project } fr
 import { AdminProjectsManager } from './AdminProjectsManager';
 import { AdminAddOnPrices } from './AdminAddOnPrices';
 import { AdminActivityManager } from './AdminActivityManager';
+import { purgeDummyInquiriesFromCloud } from '../data/inquiryData';
 import { useAuth, ADMIN_EMAILS, FOUNDER_CREDENTIALS } from '../context/AuthContext';
 import { 
   signInWithEmailAndPassword, 
@@ -748,6 +749,26 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
 
   const [testBusy, setTestBusy] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [purgeBusy, setPurgeBusy] = useState(false);
+
+  const handlePurgeDummy = async () => {
+    setPurgeBusy(true);
+    try {
+      const res = await purgeDummyInquiriesFromCloud();
+      if (res.ok) {
+        triggerToast(
+          res.removedCount > 0
+            ? `Cleaned ${res.removedCount} dummy/bot record(s) from server & cloud.`
+            : 'Inbox is clean — no dummy or bot records found.'
+        );
+        handleManualRefreshInquiries();
+      } else {
+        triggerToast(res.error || 'Could not clean dummy records.');
+      }
+    } finally {
+      setPurgeBusy(false);
+    }
+  };
 
   // Sends a real authenticated admin test alert across Telegram + Admin Web Push + OneSignal
   const handleTestAlert = async () => {
@@ -2377,6 +2398,8 @@ export const AdminSection: React.FC<AdminSectionProps> = ({
             testBusy={testBusy}
             testResult={testResult}
             onRefresh={handleManualRefreshInquiries}
+            onPurgeDummy={handlePurgeDummy}
+            purgeBusy={purgeBusy}
             onEnablePush={handleEnablePush}
             onTestAlert={handleTestAlert}
             onUpdateStatus={onUpdateInquiryStatus}

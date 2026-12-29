@@ -398,53 +398,7 @@ export const SKILL_CATEGORIES: ArchitectureSkill[] = [
   }
 ];
 
-export const DEFAULT_INQUIRIES: ClientInquiry[] = [
-  {
-    id: "inq-101",
-    clientName: "David Sterling",
-    email: "david@sterlingventures.io",
-    company: "Sterling Ventures",
-    projectType: "Full-Stack SaaS",
-    budgetRange: "₹10,000 - ₹25,000",
-    timeline: "1 Month",
-    details: "Looking to build a proprietary venture dealflow and LP analytics dashboard with real-time portfolio tracking and AI summarization of investor memorandums.",
-    selectedPackage: "Full-Stack Growth Architecture",
-    createdAt: "2026-09-15T14:30:00Z",
-    status: "Proposal Sent",
-    priority: "High",
-    notes: "Client reviewed the Growth Architecture package. Scheduled a follow-up call to review wireframes."
-  },
-  {
-    id: "inq-102",
-    clientName: "Elena Rostova",
-    email: "elena@vanguardhealth.ai",
-    company: "Vanguard Health AI",
-    projectType: "AI & Intelligence",
-    budgetRange: "₹25,000+",
-    timeline: "2-3 Months",
-    details: "Need a HIPAA-compliant medical research assistant utilizing private LLM embeddings to parse clinical trials and synthesize pharmacological contraindications.",
-    selectedPackage: "Enterprise Scale & Modernization",
-    createdAt: "2026-09-14T09:15:00Z",
-    status: "Reviewing",
-    priority: "Critical",
-    notes: "Requires NDA and dedicated BAA infrastructure planning."
-  },
-  {
-    id: "inq-103",
-    clientName: "Marcus Chen",
-    email: "marcus@velocitylabs.co",
-    company: "Velocity Labs",
-    projectType: "Rapid MVP",
-    budgetRange: "₹3,000 - ₹10,000",
-    timeline: "Urgent (< 2 weeks)",
-    details: "Need a high-velocity functional MVP for our B2B compliance checker to demo at an upcoming investor summit in Singapore.",
-    selectedPackage: "Rapid MVP Axis",
-    createdAt: "2026-09-16T08:45:00Z",
-    status: "New",
-    priority: "High",
-    notes: "Just received. High urgency for 14-day delivery sprint."
-  }
-];
+export const DEFAULT_INQUIRIES: ClientInquiry[] = [];
 
 export const TESTIMONIALS = [
   {

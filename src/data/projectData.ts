@@ -512,11 +512,25 @@ export async function fetchPublicProjects(): Promise<Project[]> {
     if (res.ok) {
       const serverProjects = await res.json();
       if (Array.isArray(serverProjects)) {
-        // Use the server's list directly as the live source of truth (so deletions and edits propagate everywhere).
+        // Guard against any server/dev cache mistakenly returning [] while live Supabase still has published videos.
+        let authoritativeList = serverProjects;
+        if (authoritativeList.length === 0) {
+          try {
+            const supaVerify = await fetch(`${SUPABASE_PROJECTS_URL}?t=${Date.now()}`, { cache: 'no-store' });
+            if (supaVerify.ok) {
+              const supaData = await supaVerify.json();
+              if (Array.isArray(supaData) && supaData.length > 0) {
+                authoritativeList = supaData;
+              }
+            }
+          } catch (_) {}
+        }
+
+        // Use the verified list directly as the live source of truth (so deletions and edits propagate everywhere).
         // Only preserve in-flight local blob: previews if this tab is actively uploading right now.
         const withPending = localEnv
-          ? preserveLocalPendingMedia(serverProjects, localEnv.projects)
-          : serverProjects;
+          ? preserveLocalPendingMedia(authoritativeList, localEnv.projects)
+          : authoritativeList;
         const cleaned = sortProjectsList(withPending.map(normalizeSingleMedia));
         const published = cleaned.filter((p: Project) => p.status !== 'Draft');
         const nextRev = Math.max(Date.now(), localEnv?.rev ?? 0);

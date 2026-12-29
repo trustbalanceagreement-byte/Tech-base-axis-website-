@@ -30,6 +30,14 @@ import {
   verifyFirebaseAdminIdToken
 } from './server/adminSecurity';
 import {
+  isKnownDummyOrTestInquiry,
+  issueHumanChallenge,
+  issueNotifyProofToken,
+  stripBotGuardFields,
+  validateHumanSubmission,
+  verifyNotifyProofToken
+} from './server/botGuard';
+import {
   getVapidPublicKey,
   listAdminDevicesSanitized,
   registerAuthorizedAdminDevice,
@@ -245,9 +253,23 @@ function onesignalDevApiPlugin(): Plugin {
         if (req.method === 'POST') {
           readJsonBody(req)
             .then((payload) => {
-              const result = saveInquiry(payload);
+              const humanCheck = validateHumanSubmission(payload, req, {
+                requireChallenge: true,
+                requireEmail: true
+              });
+              if (!humanCheck.ok) {
+                res.statusCode = humanCheck.status;
+                res.end(JSON.stringify({ error: humanCheck.error, code: humanCheck.code }));
+                return;
+              }
+              const cleanPayload = stripBotGuardFields(payload);
+              const result = saveInquiry(cleanPayload);
+              const notifyProof = issueNotifyProofToken(
+                String(result.id || cleanPayload.id || ''),
+                String(cleanPayload.eventType || 'contact_enquiry')
+              );
               res.statusCode = 200;
-              res.end(JSON.stringify(result));
+              res.end(JSON.stringify({ ...result, _notifyProof: notifyProof }));
             })
             .catch((err: any) => {
               res.statusCode = 400;
@@ -396,44 +418,34 @@ function onesignalDevApiPlugin(): Plugin {
       server.middlewares.use('/api/projects', async (req, res) => {
         if (req.method === 'GET') {
           try {
-            const list = getProjectsList();
-            if (Array.isArray(list) && list.length > 0) {
-              res.setHeader('Cache-Control', 'no-store');
-              res.setHeader('Content-Type', 'application/json');
-              res.statusCode = 200;
-              res.end(JSON.stringify(list));
-              return;
-            }
+            res.setHeader('Cache-Control', 'no-store');
+            res.setHeader('Content-Type', 'application/json');
 
-            // If local projects.json already exists on disk (e.g. explicitly cleared to []), return []
-            const localProjectsPath = path.join(process.cwd(), 'data', 'projects.json');
-            if (fs.existsSync(localProjectsPath)) {
-              res.setHeader('Cache-Control', 'no-store');
-              res.setHeader('Content-Type', 'application/json');
-              res.statusCode = 200;
-              res.end(JSON.stringify(Array.isArray(list) ? list : []));
-              return;
-            }
-
-            // Fallback to Supabase cloud storage bucket only when no local file exists yet
+            // Always prefer real Supabase Storage bucket so dev preview & live site stay 100% synced
             const supaList = await getProjectsFromSupabase();
-            if (Array.isArray(supaList) && supaList.length > 0) {
-              saveProjectsList(supaList);
-              res.setHeader('Cache-Control', 'no-store');
-              res.setHeader('Content-Type', 'application/json');
+            if (Array.isArray(supaList)) {
+              try {
+                saveProjectsList(supaList);
+              } catch (_) {}
               res.statusCode = 200;
               res.end(JSON.stringify(supaList));
               return;
             }
 
-            res.setHeader('Cache-Control', 'no-store');
-            res.setHeader('Content-Type', 'application/json');
-            res.statusCode = 200;
-            res.end(JSON.stringify([]));
+            // Fallback to local cache only when Supabase is unreachable and local cache is non-empty
+            const list = getProjectsList();
+            if (Array.isArray(list) && list.length > 0) {
+              res.statusCode = 200;
+              res.end(JSON.stringify(list));
+              return;
+            }
+
+            res.statusCode = 503;
+            res.end(JSON.stringify({ error: 'Cloud storage unavailable', cloudSynced: false }));
           } catch (err: any) {
             res.setHeader('Content-Type', 'application/json');
-            res.statusCode = 500;
-            res.end(JSON.stringify([]));
+            res.statusCode = 503;
+            res.end(JSON.stringify({ error: err?.message || 'Cloud storage unavailable', cloudSynced: false }));
           }
           return;
         }
@@ -928,7 +940,22 @@ function onesignalDevApiPlugin(): Plugin {
         res.end(JSON.stringify({ success: true, events: getNotificationDeliveryStatusList() }));
       });
 
-      // Legacy booking endpoint routed through orchestrator
+      // Stateless human verification challenge endpoint
+      server.middlewares.use('/api/human-challenge', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        const ip = getClientIp(req);
+        const limit = checkRateLimit(`challenge:${ip}`, 40, 60 * 1000);
+        if (!limit.allowed) {
+          res.statusCode = 429;
+          res.end(JSON.stringify({ error: 'Too many requests' }));
+          return;
+        }
+        res.statusCode = 200;
+        res.end(JSON.stringify({ success: true, ...issueHumanChallenge() }));
+      });
+
+      // Legacy booking endpoint routed through bot-protected orchestrator
       server.middlewares.use('/api/notify-booking', async (req, res) => {
         res.setHeader('Content-Type', 'application/json');
         if (req.method !== 'POST') {
@@ -937,7 +964,7 @@ function onesignalDevApiPlugin(): Plugin {
           return;
         }
         const ip = getClientIp(req);
-        const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+        const limit = checkRateLimit(`notify:${ip}`, 10, 60 * 1000);
         if (!limit.allowed) {
           res.setHeader('Retry-After', String(limit.retryAfterSec));
           res.statusCode = 429;
@@ -946,14 +973,22 @@ function onesignalDevApiPlugin(): Plugin {
         }
 
         try {
-          const payload: AdminNotificationEvent = await readJsonBody(req);
-          if (!payload?.clientName && !payload?.email) {
-            res.statusCode = 400;
-            res.end(JSON.stringify({ error: 'Missing required clientName or email' }));
-            return;
+          const payload: any = await readJsonBody(req);
+          const proofRef = payload?.bookingId || payload?.appointmentId || payload?.inquiryId || payload?.clientId;
+          const hasValidProof = verifyNotifyProofToken(payload?._notifyProof, proofRef ? String(proofRef) : undefined);
+          if (!hasValidProof) {
+            const humanCheck = validateHumanSubmission(payload, req, {
+              requireChallenge: true,
+              requireEmail: true
+            });
+            if (!humanCheck.ok) {
+              res.statusCode = humanCheck.status;
+              res.end(JSON.stringify({ error: humanCheck.error, code: humanCheck.code }));
+              return;
+            }
           }
           const result = await dispatchAdminNotification({
-            ...payload,
+            ...stripBotGuardFields(payload),
             eventType: payload.eventType || 'inquiry_message'
           });
           res.statusCode = 200;
@@ -973,7 +1008,7 @@ function onesignalDevApiPlugin(): Plugin {
           return;
         }
         const ip = getClientIp(req);
-        const limit = checkRateLimit(`notify:${ip}`, 30, 60 * 1000);
+        const limit = checkRateLimit(`notify:${ip}`, 15, 60 * 1000);
         if (!limit.allowed) {
           res.setHeader('Retry-After', String(limit.retryAfterSec));
           res.statusCode = 429;
@@ -983,7 +1018,52 @@ function onesignalDevApiPlugin(): Plugin {
 
         try {
           const eventData = await readJsonBody(req);
-          const result = await dispatchAdminNotification(eventData);
+          if (isKnownDummyOrTestInquiry(eventData)) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: 'Test or demo notifications are blocked.' }));
+            return;
+          }
+          const evType = String(eventData?.eventType || '').trim();
+          const isSignupEvent = evType === 'account_created' || evType === 'user_signup';
+          const isBookingEvent = !isSignupEvent && evType !== 'credo_technology_booking';
+          if (isSignupEvent) {
+            const signupCheck = validateHumanSubmission(eventData, req, {
+              requireChallenge: false,
+              requireEmail: true,
+              maxPerIpPer10Min: 5,
+              maxPerEmailPerHour: 2
+            });
+            if (!signupCheck.ok) {
+              res.statusCode = signupCheck.status;
+              res.end(JSON.stringify({ error: signupCheck.error }));
+              return;
+            }
+          } else if (isBookingEvent) {
+            const proofRef =
+              eventData.bookingId ||
+              eventData.appointmentId ||
+              eventData.quoteId ||
+              eventData.enquiryId ||
+              eventData.inquiryId ||
+              eventData.clientId ||
+              eventData.eventId;
+            const hasValidProof = verifyNotifyProofToken(
+              eventData._notifyProof,
+              proofRef ? String(proofRef) : undefined
+            );
+            if (!hasValidProof) {
+              const humanCheck = validateHumanSubmission(eventData, req, {
+                requireChallenge: true,
+                requireEmail: true
+              });
+              if (!humanCheck.ok) {
+                res.statusCode = humanCheck.status;
+                res.end(JSON.stringify({ error: humanCheck.error, code: humanCheck.code }));
+                return;
+              }
+            }
+          }
+          const result = await dispatchAdminNotification(stripBotGuardFields(eventData));
           res.statusCode = 200;
           res.end(JSON.stringify(result));
         } catch (err: any) {

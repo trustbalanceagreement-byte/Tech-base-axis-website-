@@ -1,11 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { NavSection, ClientInquiry } from '../types';
 import { UpiPaymentModal, PaymentOrderData } from './UpiPaymentModal';
 import { launchRazorpayCheckout } from '../services/razorpayService';
 import { useAddOnPrices } from '../data/addOnData';
+import { submitVerifiedInquiryToCloud } from '../data/inquiryData';
 import { dispatchNotifyAdmin } from '../utils/notifyAdminClient';
+import { HumanVerificationField, HumanVerificationPayload } from './HumanVerificationField';
 import { 
   X, 
   CreditCard, 
@@ -137,6 +139,16 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
   const [razorpayError, setRazorpayError] = useState<string | null>(null);
   const [fallbackPaymentLink, setFallbackPaymentLink] = useState<string | null>(null);
   const [view, setView] = useState<'details' | 'addons'>('details');
+  const [challengeResetKey, setChallengeResetKey] = useState(0);
+  const [humanVerification, setHumanVerification] = useState<HumanVerificationPayload>({
+    _hp: '',
+    _formStartedAt: Date.now(),
+    _challengeToken: '',
+    _challengeAnswer: ''
+  });
+  const handleVerificationChange = useCallback((payload: HumanVerificationPayload) => {
+    setHumanVerification(payload);
+  }, []);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   // Switch between the Booking Details page and the Add-ons page
@@ -221,6 +233,11 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       return;
     }
 
+    if (!humanVerification._challengeToken || !humanVerification._challengeAnswer.trim()) {
+      setValidationError('Please complete the human verification question before proceeding.');
+      return;
+    }
+
     setIsProcessingRazorpay(true);
 
     try {
@@ -270,12 +287,20 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
             }
           } catch (_) {}
 
-          const savedOk = await Promise.resolve(onConfirmBooking(paidInquiry)).catch(() => false);
-          if (savedOk !== false && !paymentData.verifyResponse?.notification) {
+          const saveResult = await submitVerifiedInquiryToCloud(paidInquiry, humanVerification).catch(() => ({
+            ok: false,
+            error: undefined,
+            notifyProof: undefined
+          }));
+          if (saveResult.ok) {
+            Promise.resolve(onConfirmBooking(paidInquiry)).catch(() => {});
+          }
+          if (saveResult.ok && !paymentData.verifyResponse?.notification) {
             dispatchNotifyAdmin({
               eventType: 'payment_success',
               eventId: paymentData.paymentId,
               idempotencyKey: `payment:${paymentData.paymentId}`,
+              _notifyProof: saveResult.notifyProof,
               planCategory: plan.category,
               clientId: paidInquiry.id,
               clientName: trimmedName,
@@ -342,6 +367,11 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
       return;
     }
 
+    if (!humanVerification._challengeToken || !humanVerification._challengeAnswer.trim()) {
+      setValidationError('Please complete the human verification question to confirm booking.');
+      return;
+    }
+
     // STEP 2: Prepare locked payment order data
     const periodStr = plan.period || '';
     const formattedBasePrice = `₹${basePrice.toLocaleString('en-IN')}`;
@@ -394,15 +424,21 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
     };
 
     setIsSubmitting(true);
-    let savedToDb = false;
-    try {
-      const res = await Promise.resolve(onConfirmBooking(newBookingInquiry));
-      savedToDb = res !== false;
-    } catch {
-      savedToDb = false;
-    } finally {
-      setIsSubmitting(false);
+    const saveRes = await submitVerifiedInquiryToCloud(newBookingInquiry, humanVerification).catch(() => ({
+      ok: false,
+      error: 'Unable to verify booking right now. Please try again.',
+      notifyProof: undefined
+    }));
+    setIsSubmitting(false);
+
+    if (!saveRes.ok) {
+      setValidationError(saveRes.error || 'Human verification failed. Please try again.');
+      setChallengeResetKey((k) => k + 1);
+      return;
     }
+
+    const savedToDb = true;
+    Promise.resolve(onConfirmBooking(newBookingInquiry)).catch(() => {});
 
     try {
       if (trimmedEmail) {
@@ -415,6 +451,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
         eventType: bookingEventType,
         eventId: orderData.bookingId,
         idempotencyKey: `${bookingEventType}:${orderData.bookingId}`,
+        _notifyProof: saveRes.notifyProof,
         planCategory: plan.category,
         clientId: orderData.bookingId,
         clientName: trimmedName,
@@ -433,7 +470,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
     }
 
     // STEP 4: Open professional UPI Payment Page
-    setPaymentOrder(orderData);
+    setPaymentOrder({ ...orderData, notifyProof: saveRes.notifyProof });
   };
 
   const modalContent = (
@@ -893,6 +930,12 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
                 </div>
               </div>
 
+              {/* Human Verification (blocks automated bot bookings) */}
+              <HumanVerificationField
+                resetKey={challengeResetKey}
+                onChange={handleVerificationChange}
+              />
+
               {/* Validation & Razorpay Error Feedback */}
               {validationError && (
                 <div className="p-3 rounded-xl bg-rose-950/80 border border-rose-600/70 text-rose-300 text-xs font-mono flex items-center gap-2 animate-in fade-in">
@@ -1127,7 +1170,7 @@ export const PackageBookingModal: React.FC<PackageBookingModalProps> = ({
             onPaymentSuccess={(confirmedInquiry) => {
               setPaymentOrder(null);
               setConfirmedInquiry(confirmedInquiry);
-              onConfirmBooking(confirmedInquiry);
+              Promise.resolve(onConfirmBooking(confirmedInquiry)).catch(() => {});
             }}
             onNavigate={(section) => {
               setPaymentOrder(null);

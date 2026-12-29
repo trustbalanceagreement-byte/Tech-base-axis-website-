@@ -196,10 +196,10 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
                     </div>
                   </div>
 
-                  {/* Media Preview: Image or Video / Instagram Reel */}
+                  {/* Media Preview: Full-width bleed to card edges for large visible iframe/video */}
                   {(project.imageUrl || project.videoUrl) && (
-                    <div className="mb-4 space-y-2">
-                      <div className="rounded-xl overflow-hidden border border-neutral-800/80">
+                    <div className="mb-4 space-y-2 -mx-3 sm:-mx-5 lg:-mx-6">
+                      <div className="rounded-lg sm:rounded-xl overflow-hidden border border-neutral-800/80">
                         <ProjectMediaPlayer
                           imageUrl={project.imageUrl}
                           videoUrl={project.videoUrl}
@@ -294,8 +294,8 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
 
       {/* Project Detail Modal: Fully mobile and desktop responsive */}
       {selectedProjectModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md overflow-y-auto">
-          <div className="relative w-full max-w-3xl my-3 sm:my-8 p-4 sm:p-6 lg:p-8 rounded-2xl bg-[#111115] border border-red-600/30 shadow-2xl space-y-5 sm:space-y-6 max-h-[94vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/85 backdrop-blur-md overflow-y-auto">
+          <div className="relative w-full max-w-4xl my-2 sm:my-8 p-3.5 sm:p-6 lg:p-7 rounded-2xl bg-[#111115] border border-red-600/30 shadow-2xl space-y-5 sm:space-y-6 max-h-[94vh] overflow-y-auto">
             {/* Close button with high z-index and tap area */}
             <button
               onClick={() => onOpenProjectModal(null)}
@@ -321,9 +321,9 @@ export const ProjectsSection: React.FC<ProjectsSectionProps> = ({
               </div>
             </div>
 
-            {/* Media Player Showcase in Modal (Instagram Reel / Video / Photo) */}
+            {/* Media Player Showcase in Modal (Full left-to-right width) */}
             {(selectedProjectModal.imageUrl || selectedProjectModal.videoUrl) && (
-              <div className="rounded-2xl overflow-hidden border border-neutral-800 shadow-2xl bg-black">
+              <div className="-mx-2.5 sm:-mx-4 lg:-mx-5 rounded-xl sm:rounded-2xl overflow-hidden border border-neutral-800 shadow-2xl bg-black">
                 <ProjectMediaPlayer
                   imageUrl={selectedProjectModal.imageUrl}
                   videoUrl={selectedProjectModal.videoUrl}

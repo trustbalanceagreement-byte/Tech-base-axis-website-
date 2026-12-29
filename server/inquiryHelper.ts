@@ -8,6 +8,7 @@ import {
   syncDeletedInquiriesToSupabase,
   getDeletedInquiriesFromSupabase
 } from './supabaseHelper.js';
+import { isKnownDummyOrTestInquiry, stripBotGuardFields } from './botGuard.js';
 
 export interface ClientInquiry {
   id: string;
@@ -71,56 +72,7 @@ const deletedInquiriesFilePath = path.join(dataDir, 'deleted_inquiries.json');
   } catch (_) {}
 })();
 
-export const INITIAL_INQUIRIES: ClientInquiry[] = [
-  {
-    id: "inq-101",
-    clientName: "David Sterling",
-    email: "david@sterlingventures.io",
-    company: "Sterling Ventures",
-    projectType: "Full-Stack SaaS",
-    budgetRange: "₹10,000 - ₹25,000",
-    timeline: "1 Month",
-    details: "Looking to build a proprietary venture dealflow and LP analytics dashboard with real-time portfolio tracking and AI summarization of investor memorandums.",
-    selectedPackage: "Full-Stack Growth Architecture",
-    createdAt: "2026-09-15T14:30:00Z",
-    status: "Proposal Sent",
-    priority: "High",
-    notes: "Client reviewed the Growth Architecture package. Scheduled a follow-up call to review wireframes.",
-    eventType: "package_booking"
-  },
-  {
-    id: "inq-102",
-    clientName: "Elena Rostova",
-    email: "elena@vanguardhealth.ai",
-    company: "Vanguard Health AI",
-    projectType: "AI & Intelligence",
-    budgetRange: "₹25,000+",
-    timeline: "2-3 Months",
-    details: "Need a HIPAA-compliant medical research assistant utilizing private LLM embeddings to parse clinical trials and synthesize pharmacological contraindications.",
-    selectedPackage: "Enterprise Scale & Modernization",
-    createdAt: "2026-09-14T09:15:00Z",
-    status: "Reviewing",
-    priority: "Critical",
-    notes: "Requires NDA and dedicated BAA infrastructure planning.",
-    eventType: "contact_enquiry"
-  },
-  {
-    id: "inq-103",
-    clientName: "Marcus Chen",
-    email: "marcus@velocitylabs.co",
-    company: "Velocity Labs",
-    projectType: "Rapid MVP",
-    budgetRange: "₹3,000 - ₹10,000",
-    timeline: "Urgent (< 2 weeks)",
-    details: "Need a high-velocity functional MVP for our B2B compliance checker to demo at an upcoming investor summit in Singapore.",
-    selectedPackage: "Rapid MVP Axis",
-    createdAt: "2026-09-16T08:45:00Z",
-    status: "New",
-    priority: "High",
-    notes: "Just received. High urgency for 14-day delivery sprint.",
-    eventType: "quote_request"
-  }
-];
+export const INITIAL_INQUIRIES: ClientInquiry[] = [];
 
 export function getDeletedInquiryIdsOnServer(): Set<string> {
   try {
@@ -156,22 +108,15 @@ export function getInquiriesList(): ClientInquiry[] {
       const raw = fs.readFileSync(inquiriesFilePath, 'utf8');
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        // Filter out deleted items - EVEN IF EMPTY ARRAY, KEEP IT EMPTY!
-        const active = parsed.filter((item) => item && item.id && !deletedIds.has(item.id));
+        // Filter out deleted and known dummy/demo/test records - NEVER re-seed fake data
+        const active = parsed.filter(
+          (item) => item && item.id && !deletedIds.has(item.id) && !isKnownDummyOrTestInquiry(item)
+        );
         return active.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
       }
     }
   } catch (err) {
     console.warn('[Inquiries] Error reading inquiries from disk:', err);
-  }
-
-  // Pre-seed ONLY IF the file does not exist at all AND no inquiries have ever been deleted
-  if (!fs.existsSync(inquiriesFilePath) && deletedIds.size === 0) {
-    try {
-      fs.writeFileSync(inquiriesFilePath, JSON.stringify(INITIAL_INQUIRIES, null, 2), 'utf8');
-      syncInquiriesToSupabase(INITIAL_INQUIRIES).catch(() => {});
-    } catch (_) {}
-    return [...INITIAL_INQUIRIES];
   }
 
   return [];
@@ -180,7 +125,9 @@ export function getInquiriesList(): ClientInquiry[] {
 export function saveInquiriesList(list: ClientInquiry[]): boolean {
   try {
     const deletedIds = getDeletedInquiryIdsOnServer();
-    const cleanList = list.filter((item) => item && item.id && !deletedIds.has(item.id));
+    const cleanList = list.filter(
+      (item) => item && item.id && !deletedIds.has(item.id) && !isKnownDummyOrTestInquiry(item)
+    );
     fs.writeFileSync(inquiriesFilePath, JSON.stringify(cleanList, null, 2), 'utf8');
     syncInquiriesToSupabase(cleanList).catch(() => {});
     return true;
@@ -190,9 +137,51 @@ export function saveInquiriesList(list: ClientInquiry[]): boolean {
   }
 }
 
-export function saveInquiry(inquiry: Partial<ClientInquiry>): { success: boolean; id: string; inquiry: ClientInquiry } {
+export function purgeDummyInquiries(): { removedIds: string[]; remaining: number } {
+  const deletedIds = getDeletedInquiryIdsOnServer();
+  const removedIds: string[] = [];
+  let kept: ClientInquiry[] = [];
+
+  try {
+    if (fs.existsSync(inquiriesFilePath)) {
+      const raw = fs.readFileSync(inquiriesFilePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (!item || !item.id) continue;
+          if (isKnownDummyOrTestInquiry(item) || deletedIds.has(String(item.id))) {
+            removedIds.push(String(item.id));
+            deletedIds.add(String(item.id));
+          } else {
+            kept.push(item);
+          }
+        }
+      }
+    }
+  } catch (_) {}
+
+  try {
+    fs.writeFileSync(deletedInquiriesFilePath, JSON.stringify(Array.from(deletedIds), null, 2), 'utf8');
+    syncDeletedInquiriesToSupabase(Array.from(deletedIds)).catch(() => {});
+    fs.writeFileSync(inquiriesFilePath, JSON.stringify(kept, null, 2), 'utf8');
+    syncInquiriesToSupabase(kept).catch(() => {});
+  } catch (_) {}
+
+  return { removedIds, remaining: kept.length };
+}
+
+export function saveInquiry(rawInquiry: Partial<ClientInquiry>): { success: boolean; id: string; inquiry: ClientInquiry } {
+  const inquiry = stripBotGuardFields(rawInquiry as Record<string, any>) as Partial<ClientInquiry>;
   const rawId = String(inquiry.id || `inq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+
+  if (isKnownDummyOrTestInquiry({ ...inquiry, id: safeId })) {
+    return {
+      success: false,
+      id: safeId,
+      inquiry: inquiry as ClientInquiry
+    };
+  }
 
   // If this ID was previously marked as deleted, remove it from deleted list since user actively re-submitted
   try {
@@ -296,6 +285,9 @@ export function recordInquiryFromNotification(eventData: any): ClientInquiry | n
   if (!email && !clientName) return null;
 
   const eventType = eventData.eventType || 'contact_enquiry';
+  // Do not store account signups or known demo/test payloads inside booking inquiries
+  if (eventType === 'account_created' || eventType === 'user_signup') return null;
+  if (isKnownDummyOrTestInquiry({ ...eventData, id: rawId })) return null;
   let projectType = eventData.service || eventData.websiteType || eventData.subject || eventData.packageName || 'Web Architecture';
 
   let scopeDetails = eventData.details || eventData.message || '';
@@ -310,9 +302,6 @@ export function recordInquiryFromNotification(eventData: any): ClientInquiry | n
     const stars = eventData.rating ? `${eventData.rating}/5 ⭐` : '5/5 ⭐';
     const text = eventData.reviewText || eventData.message || 'Client feedback submitted.';
     scopeDetails = `[${stars}] "${text}" (Role: ${eventData.reviewerRole || 'Client'})`;
-  } else if (eventType === 'account_created' || eventType === 'user_signup') {
-    projectType = 'New Account Created';
-    scopeDetails = `New user profile registered on Tech Base Axis. Email: ${email}.`;
   }
 
   const { inquiry } = saveInquiry({

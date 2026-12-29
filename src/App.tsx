@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { NavSection, Project, ServicePackage, ClientInquiry } from './types';
-import { DEFAULT_INQUIRIES, PROJECTS_DATA, SERVICE_PACKAGES } from './data/mockData';
+import { PROJECTS_DATA, SERVICE_PACKAGES } from './data/mockData';
 import { 
   INITIAL_PACKAGES, 
   loadSavedPackages, 
@@ -85,21 +85,31 @@ function AppShell() {
     return () => clearTimeout(t);
   }, [activeSection]);
 
-  // Initialize inquiries from localStorage or fallback to initial realistic inquiries
+  // Initialize inquiries from localStorage only — NEVER seed fake demo inquiries
   const [inquiries, setInquiries] = useState<ClientInquiry[]>(() => {
     const deleted = getDeletedInquiryIds();
+    const dummyIds = new Set(['inq-101', 'inq-102', 'inq-103', 'appt-test-777', 'appt-live-999', 'inq-1793961042347-vw6a', 'inq-1793961042344-vgyz']);
+    const dummyDomains = ['sterlingventures.io', 'vanguardhealth.ai', 'velocitylabs.co', 'example.com'];
+    const isDummy = (i: any) => {
+      const id = String(i?.id || '').toLowerCase();
+      const email = String(i?.email || '').toLowerCase();
+      const name = String(i?.clientName || '').toLowerCase();
+      if (dummyIds.has(id) || email === 'test@techbaseaxis.com' || name === 'bikram test client') return true;
+      const domain = email.split('@')[1] || '';
+      return dummyDomains.includes(domain);
+    };
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored !== null) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
-          return parsed.filter((i) => i && i.id && !deleted.has(i.id));
+          return parsed.filter((i) => i && i.id && !deleted.has(i.id) && !isDummy(i));
         }
       }
     } catch (err) {
       console.error('Failed to load stored inquiries:', err);
     }
-    return DEFAULT_INQUIRIES.filter((i) => i && i.id && !deleted.has(i.id));
+    return [];
   });
 
   // Initialize service & subscription packages from cloud or localStorage
@@ -283,9 +293,8 @@ function AppShell() {
   };
 
   const handleInquirySubmitted = async (newInquiry: ClientInquiry): Promise<boolean> => {
-    setInquiries((prev) => [newInquiry, ...prev]);
-    // Shared cloud copy so the admin panel receives it on any device
-    return await saveInquiryToCloud(newInquiry);
+    setInquiries((prev) => [newInquiry, ...prev.filter((i) => i.id !== newInquiry.id)]);
+    return true;
   };
 
   const handleUpdateInquiryStatus = (id: string, status: ClientInquiry['status'], notes?: string) => {
