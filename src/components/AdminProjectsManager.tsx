@@ -668,6 +668,11 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
       detectedMediaType = 'image';
     }
 
+    const cleanedHighlights = [
+      ...formHighlights.map((h) => h.trim()).filter(Boolean),
+      ...(newHighlightText.trim() ? [newHighlightText.trim()] : [])
+    ];
+
     const updatedProject: Project = {
       id: targetProjectId,
       title: formTitle.trim(),
@@ -678,7 +683,8 @@ export const AdminProjectsManager: React.FC<AdminProjectsManagerProps> = ({
       featured: formFeatured,
       description: formDescription.trim() || 'High-performance production architecture built for scale.',
       fullOverview: formFullOverview.trim() || formDescription.trim() || 'Production system architecture overview.',
-      architectureHighlights: formHighlights.length > 0 ? formHighlights : ['High-availability fault tolerant infrastructure'],
+      architectureHighlights:
+        cleanedHighlights.length > 0 ? cleanedHighlights : ['High-availability fault tolerant infrastructure'],
       metrics: formMetrics.length > 0 ? formMetrics : [{ label: 'Uptime', value: '99.99%' }],
       techStack: parsedTech.length > 0 ? parsedTech : ['TypeScript', 'React 19', 'Tailwind CSS'],
       demoUrl: formDemoUrl.trim() || undefined,

@@ -77,3 +77,13 @@ export const OfficialLinkedInIcon: React.FC<{ className?: string }> = ({ classNa
     />
   </svg>
 );
+
+export const OfficialYouTubeIcon: React.FC<{ className?: string }> = ({ className = 'w-6 h-6' }) => (
+  <svg viewBox="0 0 32 32" className={className} xmlns="http://www.w3.org/2000/svg" aria-label="YouTube">
+    <rect width="32" height="32" rx="7" fill="#FF0000" />
+    <path
+      fill="#FFFFFF"
+      d="M25.4 11.7a2.62 2.62 0 0 0-1.84-1.85C21.93 9.4 16 9.4 16 9.4s-5.93 0-7.56.45A2.62 2.62 0 0 0 6.6 11.7C6.15 13.34 6.15 16 6.15 16s0 2.66.45 4.3a2.62 2.62 0 0 0 1.84 1.85C10.07 22.6 16 22.6 16 22.6s5.93 0 7.56-.45a2.62 2.62 0 0 0 1.84-1.85c.45-1.64.45-4.3.45-4.3s0-2.66-.45-4.3zM14 19.05v-6.1L19.2 16 14 19.05z"
+    />
+  </svg>
+);

@@ -7,7 +7,8 @@ import {
   OfficialWhatsAppIcon, 
   OfficialFacebookIcon, 
   OfficialInstagramIcon, 
-  OfficialLinkedInIcon 
+  OfficialLinkedInIcon,
+  OfficialYouTubeIcon
 } from './ui/SocialIcons';
 
 interface FooterProps {
@@ -98,6 +99,19 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
                 className="transition-transform duration-200 hover:scale-115 active:scale-95 cursor-pointer inline-flex items-center justify-center"
               >
                 <OfficialLinkedInIcon className="w-[26px] h-[26px] drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]" />
+              </a>
+
+              {/* YouTube */}
+              <a
+                id="footer-social-youtube"
+                href={FOUNDER_INFO.youtubeUrl || "https://youtube.com/@techbaseaxis?si=RqMjmu6aC8fKKMdn"}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="YouTube (@techbaseaxis)"
+                aria-label="YouTube"
+                className="transition-transform duration-200 hover:scale-115 active:scale-95 cursor-pointer inline-flex items-center justify-center"
+              >
+                <OfficialYouTubeIcon className="w-[26px] h-[26px] drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]" />
               </a>
             </div>
 

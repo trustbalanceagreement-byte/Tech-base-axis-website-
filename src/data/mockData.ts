@@ -11,6 +11,7 @@ export const FOUNDER_INFO = {
   agencyInstagramUrl: "https://www.instagram.com/tba7.01",
   facebookUrl: "https://www.facebook.com/share/14k5nbF6FpS/",
   linkedinUrl: "https://www.linkedin.com/in/tech-base-axis-b19b30411",
+  youtubeUrl: "https://youtube.com/@techbaseaxis?si=RqMjmu6aC8fKKMdn",
   photoUrl: "https://www.tbaonline.online/bikram-ghosh.jpg",
   location: "Kolkata, West Bengal, India",
   availability: "Available for Architecture & Web Development Engagements",
